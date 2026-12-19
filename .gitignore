@@ -1,0 +1,39 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*.pyc
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments (NEVER create inside Dropbox!)
+.venv/
+venv/
+env/
+
+# Packaging artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Runtime, secrets, logs, snapshots, and probe reports (must NEVER be stored in Dropbox)
+.env
+.env.*
+*.secret
+secrets.*
+config.toml
+go2rtc*.yaml
+go2rtc*.yml
+tapo-probe-report.*
+*.log
+*.png
+*.jpg
+*.jpeg
+
+# Editor / OS clutter
+.DS_Store
+*.swp
+*.swo
+*~

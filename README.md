@@ -1,0 +1,107 @@
+# Tapo Viewer (Fedora GNOME / Wayland)
+
+Fast, native **GTK4 + Libadwaita + GStreamer** desktop live viewer designed for an asymmetric two-camera home setup:
+
+- **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local PTZ, presets, and privacy shutter control — **no mandatory `go2rtc` sidecar**.
+- **Tapo C460 KIT (Outdoor, battery + solar):** Strictly **on-demand Click-to-Wake** (never auto-wakes on launch, never polled in background). Shows a memory-only timestamped last frame while sleeping, an always-visible `[● LIVE countdown | +2m | End Live View]` safety bar while live, automatic teardown on timer expiry / window close / laptop suspend (`org.freedesktop.login1` `PrepareForSleep`), and an isolated ephemeral adapter (`go2rtc` / `pytapo`) with `0600` runtime config and orphan-proof `PR_SET_PDEATHSIG` process-group cleanup.
+
+> **Dropbox hygiene:** Never create virtual environments, logs, snapshots, runtime configs, or credentials inside a Dropbox-synced checkout. All runtime artifacts live under XDG directories outside Dropbox (`~/.config/tapo-viewer`, `$XDG_RUNTIME_DIR/tapo-viewer`, `~/.local/share/tapo-viewer`, `~/Pictures/Tapo`), and all passwords are stored exclusively in **GNOME Keyring** (`libsecret`).
+
+---
+
+## Quick Start (Mock Mode — No Cameras Required)
+
+Launch directly with Fedora's system Python (no venv needed to try mock mode):
+
+```bash
+PYTHONPATH=src /usr/bin/python3 -m tapo_viewer.ui.app --mock
+```
+
+Useful launch flags:
+- `--mock`: Deterministic synthetic Tapo C210 + Tapo C460 battery/solar simulator.
+- `--compact`: Start in compact "Glance" window mode (`680×420`, toggle anytime with `Ctrl+G`).
+- `--scenario <normal|delayed_wake|auth_failure|zero_byte|stall>`: Test C460 edge cases visually.
+
+---
+
+## Fedora 45 Setup (Outside Dropbox)
+
+1. **Verify Fedora system packages** (GTK4, Libadwaita, GStreamer + VA-API, libsecret):
+   ```bash
+   sudo dnf install -y \
+     python3-gobject gtk4 libadwaita libsecret \
+     gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+     gstreamer1-plugin-libav gstreamer1-plugin-gtk4 gstreamer1-vaapi
+   ```
+
+2. **Create a system-site-packages venv OUTSIDE Dropbox** and install in editable mode:
+   ```bash
+   /usr/bin/python3 -m venv --system-site-packages ~/.local/share/tapo-viewer/venv
+   ~/.local/share/tapo-viewer/venv/bin/pip install --no-build-isolation -e .
+   ```
+   Optional extras (when you want real `pytapo` control / C460 probing or `pytest`):
+   ```bash
+   ~/.local/share/tapo-viewer/venv/bin/pip install --no-build-isolation -e ".[tapo,dev]"
+   ```
+
+3. **Install GNOME desktop launcher & icon** (`~/.local/share/applications/` and `~/.local/share/icons/hicolor/scalable/apps/`):
+   ```bash
+   ./scripts/install-desktop.sh
+   ```
+
+---
+
+## Phase 0 Home-LAN Hardware Probe
+
+Before enabling live C460 streaming on your home LAN, run the Phase 0 probe CLI to verify:
+1. **C210** RTSP `stream1` / `stream2` playback, GStreamer VA-API decoder/caps negotiation, and PTZ/privacy control.
+2. **C460** 4-capability matrix: cold wake from deep sleep, auth/negotiation, decoded frames on `subtype=0` vs `subtype=1` (catching the `X-If-Encrypt: 1` zero-byte condition), clean session release & return to sleep, SIGKILL recovery, and WAN-blocked LAN-only behavior.
+
+```bash
+PYTHONPATH=src:. /usr/bin/python3 tools/tapo_probe.py --help
+```
+
+The probe reads secrets interactively or from GNOME Keyring, redacts all credentials from output, and writes its Markdown report to `/tmp/tapo-probe-report.md` (never inside Dropbox).
+
+---
+
+## Security & Storage Layout
+
+| Purpose | Location | Permissions / Guard |
+|---|---|---|
+| Non-secret app config | `$XDG_CONFIG_HOME/tapo-viewer/config.toml` (`~/.config/tapo-viewer/config.toml`) | `0600`, zero passwords |
+| Passwords (C210 Camera Account & C460 Tapo Cloud) | GNOME Keyring (`gi.repository.Secret` 1) | Separate per-`camera_id` entries |
+| Ephemeral runtime files (`go2rtc` config) | `$XDG_RUNTIME_DIR/tapo-viewer/` (fallback `/tmp/tapo-viewer-$UID`) | Dir `0700`, files `0600`, deleted on exit |
+| User snapshots (`S` key) | `~/Pictures/Tapo/` | Saved only on explicit user action |
+| C460 last-seen preview frame | RAM only | Cleared immediately on privacy mode |
+
+---
+
+## Keyboard Shortcuts
+
+- `1` / `2`: Focus Tapo C210 or Tapo C460
+- `Esc`: Return from Focus view to 2-up dashboard
+- `Arrow keys` / `WASD`: Pan & tilt C210 in Focus view
+- `S`: Save snapshot PNG to `~/Pictures/Tapo`
+- `M`: Mute / unmute audio (muted by default)
+- `F`: Toggle fullscreen
+- `Ctrl+G`: Toggle compact Glance mode
+- `Ctrl+,`: Open Preferences
+
+---
+
+## Running Tests
+
+```bash
+PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
+# or with pytest inside ~/.local/share/tapo-viewer/venv:
+~/.local/share/tapo-viewer/venv/bin/pytest
+```
+
+---
+
+## v2 Roadmap
+
+- **Remote access over Tailscale VPN:** Access the home LAN C210 RTSP & on-demand C460 adapter securely while away without exposing any ports or relying on third-party cloud relays.
+- **Flatpak packaging / `filirnd/topo` synergy:** Explore sandboxed Flatpak distribution (matching GNOME portals & Secret portal) and cross-check upstream battery-camera protocol improvements alongside `filirnd/topo` and `go2rtc` / `pytapo`.
+- **Optional local SD-card clip browser:** On-demand timeline browsing for C210 and bounded-session playback for C460.

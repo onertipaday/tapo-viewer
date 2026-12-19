@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tapo-viewer"
+version = "0.1.0"
+description = "Native Fedora GNOME/Wayland GTK4 + Libadwaita live viewer for TP-Link Tapo C210 & C460 KIT cameras"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [
+    { name = "Paolo Sonego" },
+]
+keywords = ["tapo", "rtsp", "gstreamer", "gtk4", "libadwaita", "fedora", "wayland"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: GTK",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Video :: Display",
+]
+# Core GUI/media/keyring bindings (GTK4, Libadwaita, GStreamer, libsecret) come from
+# Fedora system packages exposed via:
+#   /usr/bin/python3 -m venv --system-site-packages ~/.local/share/tapo-viewer/venv
+# NEVER create a .venv inside a Dropbox-synced repository folder.
+dependencies = []
+
+[project.optional-dependencies]
+tapo = [
+    "pytapo>=3.3",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+tapo-viewer = "tapo_viewer.ui.app:main"
+tapo-probe = "tools.tapo_probe:main"
+
+[tool.setuptools]
+package-dir = {"" = "src", "tools" = "tools"}
+packages = [
+    "tapo_viewer",
+    "tapo_viewer.platform",
+    "tapo_viewer.adapters",
+    "tapo_viewer.media",
+    "tapo_viewer.ui",
+    "tools",
+]
+
+[tool.setuptools.package-data]
+"tapo_viewer.ui" = ["*.css"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+cache_dir = "/tmp/tapo-viewer-pytest-cache"
+addopts = "-q"

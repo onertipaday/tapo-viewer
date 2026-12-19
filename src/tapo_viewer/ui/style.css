@@ -1,0 +1,459 @@
+/* Tapo Viewer — Refined GNOME / Libadwaita Stylesheet
+ * Dark-first aesthetic with full light-mode support via Adwaita CSS variables.
+ */
+
+/* Main dashboard container */
+.dashboard-root {
+  padding: 16px;
+}
+
+.compact-window .dashboard-root {
+  padding: 8px;
+}
+
+/* Header bar mode pills */
+.mode-pill {
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.mode-pill-mock {
+  background-color: rgba(245, 194, 17, 0.18);
+  color: #f6d32d;
+  border: 1px solid rgba(245, 194, 17, 0.38);
+}
+
+.mode-pill-lan {
+  background-color: rgba(46, 194, 126, 0.18);
+  color: #57e389;
+  border: 1px solid rgba(46, 194, 126, 0.35);
+}
+
+/* Camera cards */
+.camera-card {
+  border-radius: 16px;
+  background-color: var(--card-bg-color);
+  border: 1px solid rgba(128, 134, 148, 0.22);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.camera-card:hover {
+  border-color: rgba(128, 160, 220, 0.44);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.30);
+}
+
+.video-stage {
+  background-color: #0e1015;
+  border-radius: 16px;
+}
+
+.focus-stage {
+  background-color: #090b0f;
+}
+
+/* Translucent glassmorphic dark pills & overlays */
+.glass-pill {
+  background-color: rgba(20, 22, 26, 0.78);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 5px 12px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+}
+
+.glass-badge-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f6f8fa;
+}
+
+.glass-badge-subtitle {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(235, 240, 247, 0.78);
+}
+
+.glass-button {
+  background-color: rgba(20, 22, 26, 0.78);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.glass-button:hover {
+  background-color: rgba(42, 46, 56, 0.90);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.glass-button:active {
+  background-color: rgba(60, 66, 80, 0.94);
+}
+
+.glass-button.toggled-active {
+  background-color: rgba(53, 132, 228, 0.85);
+  border-color: rgba(153, 193, 241, 0.60);
+  color: #ffffff;
+}
+
+/* MenuButton wraps an inner <button>; style only the inner button to avoid double frames */
+menubutton.glass-button {
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+menubutton.glass-button > button {
+  background-color: rgba(20, 22, 26, 0.78);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+menubutton.glass-button > button:hover {
+  background-color: rgba(42, 46, 56, 0.90);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+menubutton.glass-button > button:active,
+menubutton.glass-button > button:checked {
+  background-color: rgba(60, 66, 80, 0.94);
+}
+
+/* Semantic status indicator dots */
+.status-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+}
+
+.status-live {
+  background-color: #2ec27e;
+  box-shadow: 0 0 8px rgba(46, 194, 126, 0.72);
+}
+
+.status-waking {
+  background-color: #f5c211;
+  box-shadow: 0 0 8px rgba(245, 194, 17, 0.65);
+}
+
+.status-sleeping {
+  background-color: #77767b;
+}
+
+.status-error {
+  background-color: #e01b24;
+  box-shadow: 0 0 8px rgba(224, 27, 36, 0.70);
+}
+
+.status-privacy {
+  background-color: #62a0ea;
+}
+
+/* Semantic status text pills */
+.status-pill-live {
+  color: #57e389;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+}
+
+.status-pill-waking {
+  color: #f8e45c;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.status-pill-sleeping {
+  color: #c0bfbc;
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.status-pill-error {
+  color: #ff7b7b;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+/* C460 ALWAYS-VISIBLE safety bar */
+.safety-bar {
+  background-color: rgba(20, 22, 26, 0.86);
+  color: #f6f8fa;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.44);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.safety-bar.countdown-warning {
+  background-color: rgba(165, 29, 45, 0.92);
+  border-color: rgba(255, 148, 148, 0.65);
+  box-shadow: 0 4px 20px rgba(192, 28, 40, 0.50);
+}
+
+.safety-countdown {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-weight: 800;
+  font-size: 13px;
+  color: #ffffff;
+  letter-spacing: 0.2px;
+}
+
+.safety-extend-btn {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 26px;
+}
+
+.safety-extend-btn:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.safety-end-btn {
+  background-color: #c01c28;
+  color: #ffffff;
+  border: 1px solid rgba(255, 180, 180, 0.35);
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 26px;
+}
+
+.safety-end-btn:hover {
+  background-color: #e01b24;
+}
+
+/* C460 Sleeping / Waking / Error / Privacy surfaces */
+.sleep-backdrop {
+  background-image: linear-gradient(145deg, #131720 0%, #1c2230 55%, #11151d 100%);
+  color: #eef2f7;
+}
+
+.sleep-scrim {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(10, 12, 16, 0.45) 0%,
+    rgba(10, 12, 16, 0.62) 55%,
+    rgba(10, 12, 16, 0.78) 100%
+  );
+  color: #eef2f7;
+}
+
+.sleep-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f6f8fa;
+}
+
+.sleep-subtitle {
+  font-size: 12px;
+  color: rgba(230, 236, 245, 0.78);
+}
+
+.telemetry-pill {
+  background-color: rgba(20, 24, 32, 0.82);
+  color: #dce4f0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.telemetry-solar {
+  color: #57e389;
+}
+
+.last-seen-pill {
+  background-color: rgba(16, 18, 24, 0.80);
+  color: rgba(235, 240, 248, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.wake-cta-btn {
+  border-radius: 999px;
+  padding: 8px 22px;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(28, 113, 216, 0.42);
+}
+
+.privacy-backdrop {
+  background-image: linear-gradient(145deg, #171a24 0%, #232838 100%);
+  color: #f0f3f8;
+}
+
+.error-backdrop {
+  background-image: linear-gradient(145deg, #211417 0%, #2b181d 100%);
+  color: #ffdede;
+}
+
+.error-detail {
+  font-size: 12px;
+  color: rgba(255, 210, 210, 0.85);
+}
+
+/* Hover action bar on cards */
+.card-action-bar {
+  background-color: rgba(20, 22, 26, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  transition: opacity 180ms ease;
+}
+
+.card-action-btn {
+  background-color: transparent;
+  color: #f4f6f9;
+  border: none;
+  border-radius: 999px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
+.card-action-btn:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* Focus view auto-fading bottom HUD */
+.focus-hud {
+  background-color: rgba(18, 20, 25, 0.84);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  padding: 8px 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+  transition: opacity 260ms ease;
+}
+
+.hud-hidden {
+  opacity: 0.0;
+}
+
+/* Glassmorphic PTZ D-pad */
+.ptz-pad {
+  background-color: rgba(18, 20, 25, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 20px;
+  padding: 6px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
+  transition: opacity 260ms ease;
+}
+
+.ptz-btn {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+
+.ptz-btn:hover {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.ptz-btn:active {
+  background-color: rgba(53, 132, 228, 0.65);
+}
+
+.ptz-center-btn {
+  border-radius: 999px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+/* Preset chips */
+.preset-chip {
+  background-color: rgba(255, 255, 255, 0.10);
+  color: #f0f4fa;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 28px;
+}
+
+.preset-chip:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+/* Quality toggle pill */
+.quality-pill {
+  background-color: rgba(255, 255, 255, 0.10);
+  color: #f4f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 30px;
+}
+
+.quality-pill:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+/* Diagnostics popover content */
+.diag-grid {
+  padding: 8px;
+}
+
+.diag-key {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.diag-val {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Preferences diagnostic output box */
+.diag-output {
+  font-family: monospace;
+  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: rgba(0, 0, 0, 0.24);
+}

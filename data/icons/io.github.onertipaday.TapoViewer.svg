@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e2430"/>
+      <stop offset="100%" stop-color="#11151c"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="24" y1="20" x2="104" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3c485e"/>
+      <stop offset="100%" stop-color="#1c222d"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.95"/>
+      <stop offset="38%" stop-color="#0e7490"/>
+      <stop offset="76%" stop-color="#0b1f33"/>
+      <stop offset="100%" stop-color="#070c14"/>
+    </radialGradient>
+    <linearGradient id="glint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- GNOME HIG rounded squircle tile -->
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
+
+  <!-- Subtle dual-camera framing brackets -->
+  <path d="M 24 38 L 24 28 Q 24 24 28 24 L 38 24" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 90 24 L 100 24 Q 104 24 104 28 L 104 38" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 24 90 L 24 100 Q 24 104 28 104 L 38 104" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 90 104 L 100 104 Q 104 104 104 100 L 104 90" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Outer camera housing ring -->
+  <circle cx="64" cy="64" r="36" fill="url(#rim)" stroke="#64748b" stroke-width="2"/>
+  <circle cx="64" cy="64" r="29" fill="#0b1018"/>
+
+  <!-- Optical lens glass -->
+  <circle cx="64" cy="64" r="24" fill="url(#lens)"/>
+  <circle cx="64" cy="64" r="11" fill="#06121f" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="5" fill="#0ea5e9" fill-opacity="0.55"/>
+
+  <!-- Specular highlights -->
+  <ellipse cx="55" cy="53" rx="6.5" ry="4" transform="rotate(-28 55 53)" fill="url(#glint)"/>
+  <circle cx="72" cy="73" r="2.2" fill="#bae6fd" fill-opacity="0.65"/>
+
+  <!-- Live status emerald dot -->
+  <circle cx="95" cy="33" r="6" fill="#10b981" stroke="#11151c" stroke-width="2.5"/>
+</svg>

@@ -1,0 +1,23 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Tapo Viewer
+GenericName=Security Camera Viewer
+Comment=Fast native GTK4 + Libadwaita live viewer for TP-Link Tapo C210 and C460 KIT cameras
+Exec=tapo-viewer %U
+Icon=io.github.onertipaday.TapoViewer
+Terminal=false
+Categories=AudioVideo;Video;GTK;
+Keywords=tapo;camera;rtsp;onvif;security;c210;c460;
+StartupNotify=true
+StartupWMClass=io.github.onertipaday.TapoViewer
+SingleMainWindow=true
+Actions=mock;compact;
+
+[Desktop Action mock]
+Name=Launch in Mock Mode
+Exec=tapo-viewer --mock
+
+[Desktop Action compact]
+Name=Launch Compact Glance Mode
+Exec=tapo-viewer --compact
