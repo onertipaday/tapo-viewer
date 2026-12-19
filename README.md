@@ -100,8 +100,22 @@ PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
 
 ---
 
+## Project Status (2026-12-19)
+
+- **Phase 0 (Home-LAN Hardware Verification) — Complete:**
+  - **Tapo C210 (HW 1.0, FW 1.5.2):** Direct GStreamer RTSP (`stream2` sub & `stream1` 3MP HD, ~342 ms TTFF, hardware `nvh264dec`), PTZ presets, and physical privacy shutter verified on home LAN.
+  - **Tapo C460 KIT (HW 1.0, FW 1.2.2):** On-demand wake (~4.8s cold wake to first frame via ephemeral `go2rtc` v1.11.0 + `nvh264dec`), `subtype=1` verified (confirmed `subtype=0` stalls on FW 1.2.2), clean ~5 ms teardown, `0600` runtime config unlink, and `PR_SET_PDEATHSIG` `SIGKILL` orphan cleanup verified.
+- **Phase 1 (Native Fedora GNOME Desktop App v0.1.0) — Complete:**
+  - Out-of-Dropbox venv (`~/.local/share/tapo-viewer/venv`), GNOME Keyring (`io.github.onertipaday.TapoViewer.Credential`), `~/.config/tapo-viewer/config.toml`, and GNOME desktop launcher installed and live-tested.
+  - Full test suite passing (`71/71`).
+- **Next Phase (v2.1 — Remote Access Outside Home LAN):**
+  - Make Tapo C210 & C460 accessible securely from outside the home network (no port forwarding, no third-party cloud video relay).
+  - Planned design decisions for next session: choose home-LAN VPN entry point (e.g., always-on Tailscale subnet router vs. router-level WireGuard/VPN), handle Tailscale + NordVPN coexistence on Fedora, verify LAN vs. remote endpoint/profile switching, and confirm remote C460 battery-safe wake & teardown behavior.
+
+---
+
 ## v2 Roadmap
 
-- **Remote access over Tailscale VPN:** Access the home LAN C210 RTSP & on-demand C460 adapter securely while away without exposing any ports or relying on third-party cloud relays.
+- **Remote access from outside home (Next):** Access the home LAN C210 RTSP & on-demand C460 adapter securely over Tailscale / WireGuard while away without exposing any ports or relying on third-party cloud relays.
 - **Flatpak packaging / `filirnd/topo` synergy:** Explore sandboxed Flatpak distribution (matching GNOME portals & Secret portal) and cross-check upstream battery-camera protocol improvements alongside `filirnd/topo` and `go2rtc` / `pytapo`.
 - **Optional local SD-card clip browser:** On-demand timeline browsing for C210 and bounded-session playback for C460.
