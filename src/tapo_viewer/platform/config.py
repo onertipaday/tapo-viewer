@@ -71,6 +71,7 @@ class AppConfig:
     connection_mode: str = "auto"
     cloud_email: str = ""
     home_wifi_ssid: str = ""
+    auto_privacy_c210_at_home: bool = False
 
     def get_camera(self, camera_id: str) -> CameraConfig | None:
         """Return camera config matching ``camera_id``, if present."""
@@ -144,6 +145,7 @@ def _serialize_config(cfg: AppConfig) -> str:
         f"connection_mode = {_toml_format_value(str(cfg.connection_mode if cfg.connection_mode in ('auto', 'lan', 'cloud') else 'auto'))}",
         f"cloud_email = {_toml_format_value(str(cfg.cloud_email or '').strip())}",
         f"home_wifi_ssid = {_toml_format_value(str(cfg.home_wifi_ssid or '').strip())}",
+        f"auto_privacy_c210_at_home = {_toml_format_value(bool(cfg.auto_privacy_c210_at_home))}",
     ]
 
     for cam in cfg.cameras:
@@ -240,6 +242,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         connection_mode=raw_conn_mode,
         cloud_email=str(app_section.get("cloud_email", "") or "").strip(),
         home_wifi_ssid=str(app_section.get("home_wifi_ssid", "") or "").strip(),
+        auto_privacy_c210_at_home=bool(app_section.get("auto_privacy_c210_at_home", False)),
     )
 
 

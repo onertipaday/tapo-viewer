@@ -374,6 +374,7 @@ class C210ControlAdapter(ControlAdapter):
         account_type: str = ACCOUNT_C210_CAMERA,
         timeout_s: float = 3.0,
         prefer_pytapo: bool = True,
+        privacy_fallback: ControlAdapter | None = None,
     ) -> None:
         self._config = config
         self._explicit_password = password
@@ -381,6 +382,7 @@ class C210ControlAdapter(ControlAdapter):
         self._account_type = account_type
         self._timeout_s = timeout_s
         self._prefer_pytapo = prefer_pytapo
+        self._privacy_fallback = privacy_fallback
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="c210-ctrl")
         self._pytapo_client: Any | None = None
         self._pytapo_checked: bool = False
@@ -518,7 +520,16 @@ class C210ControlAdapter(ControlAdapter):
                 return bool(val)
             return bool(result)
 
-        return await self._run_worker(_get)
+        try:
+            state = await self._run_worker(_get)
+        except Exception as exc:
+            if self._privacy_fallback is not None:
+                logger.debug("pytapo get_privacy_mode failed (%s); falling back to cloud", exc)
+                return await self._privacy_fallback.get_privacy_mode()
+            raise
+        if state is None and self._privacy_fallback is not None:
+            return await self._privacy_fallback.get_privacy_mode()
+        return state
 
     async def set_privacy_mode(self, enabled: bool) -> bool:
         def _set() -> bool:
@@ -526,17 +537,33 @@ class C210ControlAdapter(ControlAdapter):
             if client is None or not hasattr(client, "setPrivacyMode"):
                 raise ControlUnavailableError(
                     "Privacy lens shutter requires optional dependency 'pytapo' "
-                    "(install in ~/.local/share/tapo-viewer/venv with: pip install pytapo)."
+                    "or a configured Tapo Cloud account."
                 )
             client.setPrivacyMode(bool(enabled))
             return bool(enabled)
 
-        return await self._run_worker(_set)
+        try:
+            return await self._run_worker(_set)
+        except (ControlUnavailableError, RuntimeError) as exc:
+            if self._privacy_fallback is not None:
+                logger.debug(
+                    "pytapo set_privacy_mode unavailable/failed (%s); falling back to cloud",
+                    exc,
+                )
+                return await self._privacy_fallback.set_privacy_mode(bool(enabled))
+            raise
 
     def shutdown(self) -> None:
         """Release the dedicated control worker thread."""
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._pytapo_client = None
+        if self._privacy_fallback is not None:
+            fb_shutdown = getattr(self._privacy_fallback, "shutdown", None)
+            if callable(fb_shutdown):
+                try:
+                    fb_shutdown()
+                except Exception:
+                    pass
 
 
 __all__ = [

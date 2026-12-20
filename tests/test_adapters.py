@@ -231,6 +231,58 @@ class TestC210Adapters(unittest.TestCase):
         finally:
             ctrl.shutdown()
 
+    def test_c210_privacy_uses_cloud_fallback_when_pytapo_unavailable(self) -> None:
+        cfg = CameraConfig(
+            camera_id="c210-ctrl-fb",
+            name="Tapo C210",
+            kind=CameraKind.C210_WIRED,
+            host="127.0.0.1",
+            username="admin",
+        )
+
+        class _FakePrivacyFallback:
+            def __init__(self) -> None:
+                self.state = False
+                self.calls: list[tuple[str, bool | None]] = []
+                self.shutdown_called = False
+
+            async def get_privacy_mode(self) -> bool | None:
+                self.calls.append(("get", None))
+                return self.state
+
+            async def set_privacy_mode(self, enabled: bool) -> bool:
+                self.calls.append(("set", enabled))
+                self.state = bool(enabled)
+                return self.state
+
+            def shutdown(self) -> None:
+                self.shutdown_called = True
+
+        fallback = _FakePrivacyFallback()
+        ctrl = C210ControlAdapter(
+            cfg,
+            password="secret",
+            prefer_pytapo=False,
+            privacy_fallback=fallback,  # type: ignore[arg-type]
+        )
+
+        async def _run() -> None:
+            self.assertFalse(await ctrl.get_privacy_mode())
+            self.assertTrue(await ctrl.set_privacy_mode(True))
+            self.assertTrue(await ctrl.get_privacy_mode())
+            self.assertFalse(await ctrl.set_privacy_mode(False))
+
+        try:
+            asyncio.run(_run())
+        finally:
+            ctrl.shutdown()
+
+        self.assertTrue(fallback.shutdown_called)
+        self.assertEqual(
+            fallback.calls,
+            [("get", None), ("set", True), ("get", None), ("set", False)],
+        )
+
 
 # ---------------------------------------------------------------------------
 # 2. C460SessionGuard Tests (Injectable Fake Clock)

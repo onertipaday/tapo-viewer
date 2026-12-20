@@ -267,6 +267,8 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             StreamQuality.MAIN if c460_cfg.c460_subtype == 0 else StreamQuality.SUB
         )
         self._privacy_enabled = False
+        self._privacy_manual_override_transport: str | None = None
+        self._privacy_auto_active = False
         self._c210_presets_loaded = False
         self._c460_tick_id: int | None = None
         self._last_c460_endpoint_label = ""
@@ -417,6 +419,10 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         return self._privacy_enabled
 
     @property
+    def auto_privacy_c210_at_home(self) -> bool:
+        return bool(self._config.auto_privacy_c210_at_home)
+
+    @property
     def dashboard_orientation(self) -> Gtk.Orientation:
         return self._grid_box.get_orientation()
 
@@ -533,7 +539,8 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             on_snapshot=lambda: self.take_snapshot(CameraKind.C210_WIRED),
             on_recordings=lambda: self.open_recordings(CameraKind.C210_WIRED),
             on_toggle_mute=lambda: self.toggle_mute(CameraKind.C210_WIRED),
-            on_disable_privacy=lambda: self.set_privacy_mode(False),
+            on_toggle_privacy=lambda enabled: self.set_privacy_mode(enabled, manual=True),
+            on_disable_privacy=lambda: self.set_privacy_mode(False, manual=True),
             on_retry=self._reconnect_c210,
         )
         self._c460_card = C460CameraCard(
@@ -563,7 +570,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             on_ptz_move=self._on_ptz_move,
             on_ptz_stop=self._on_ptz_stop,
             on_goto_preset=self._on_goto_preset,
-            on_toggle_privacy=self.set_privacy_mode,
+            on_toggle_privacy=lambda enabled: self.set_privacy_mode(enabled, manual=True),
             on_toggle_c460_quality=self._on_c460_quality_changed,
             on_c460_extend=self.extend_c460,
             on_c460_end_live_view=self.end_c460_live_view,
@@ -639,16 +646,21 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             except Exception as exc:
                 logger.warning("Failed to save connection_mode: %s", exc)
 
+        self._privacy_manual_override_transport = None
         if normalized == "cloud":
             self._active_transport = "cloud"
-            self._rebuild_adapters_after_config_change(start_c210=True)
+            self._rebuild_adapters_after_config_change(start_c210=False)
             self._update_mode_badge()
             self.show_toast("Switched to Tapo Cloud Relay (Remote)")
+            if not self._apply_auto_privacy_for_transport("cloud"):
+                self._open_c210_stream(self._c210_quality)
         elif normalized == "lan":
             self._active_transport = "lan"
-            self._rebuild_adapters_after_config_change(start_c210=True)
+            self._rebuild_adapters_after_config_change(start_c210=False)
             self._update_mode_badge()
             self.show_toast("Switched to Home LAN")
+            if not self._apply_auto_privacy_for_transport("lan"):
+                self._open_c210_stream(self._c210_quality)
         else:
             # Auto: probe LAN first, fall back to Cloud Relay if unreachable.
             self._active_transport = "lan"
@@ -691,10 +703,17 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                     credential_store=self._cred_store,
                     account_type=ACCOUNT_C210_CAMERA,
                 )
+                cloud_email = self._resolve_cloud_email()
+                c210_privacy_fallback = (
+                    TapoCloudControlAdapter(self._c210_config, self._get_cloud_client())
+                    if cloud_email
+                    else None
+                )
                 c210_ctrl = C210ControlAdapter(
                     self._c210_config,
                     credential_store=self._cred_store,
                     account_type=ACCOUNT_C210_CAMERA,
+                    privacy_fallback=c210_privacy_fallback,
                 )
                 if self._c460_config.c460_adapter == "pytapo":
                     c460_stream = C460PyTapoAdapter(
@@ -754,9 +773,42 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         if not self._shutting_down:
             if not self._mock_mode and self._connection_mode == "auto":
                 self._start_auto_transport_probe()
-            else:
+            elif not self._apply_auto_privacy_for_transport(self._active_transport):
                 self._open_c210_stream(StreamQuality.SUB)
         return GLib.SOURCE_REMOVE
+
+    def _apply_auto_privacy_for_transport(
+        self,
+        transport: str,
+        *,
+        force: bool = False,
+    ) -> bool:
+        """Apply automatic C210 privacy when Inside Home LAN and re-arm when Outside.
+
+        Returns True when auto-privacy takes ownership of the C210 state (so the
+        caller should not immediately open an RTSP stream while closing privacy).
+        """
+        if not self._config.auto_privacy_c210_at_home:
+            return False
+        if transport not in ("lan", "cloud"):
+            return False
+        if not force and self._privacy_manual_override_transport == transport:
+            return False
+
+        if transport == "lan":
+            if self._privacy_enabled and self._privacy_auto_active:
+                return True
+            self._privacy_auto_active = True
+            self.set_privacy_mode(True, manual=False, reason="home_lan")
+            return True
+
+        # Away from home ("cloud"): re-arm C210 automatically if currently shielded.
+        if self._privacy_enabled:
+            self._privacy_auto_active = False
+            self.set_privacy_mode(False, manual=False, reason="away_cloud")
+            return True
+        self._privacy_auto_active = False
+        return False
 
     def _start_auto_transport_probe(self, *, start_c210_if_unchanged: bool = True) -> None:
         """Detect Inside (Home LAN) vs Outside (Cloud Relay) and switch seamlessly."""
@@ -780,6 +832,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                 return
             desired, _reason = result
             if desired != self._active_transport:
+                self._privacy_manual_override_transport = None
                 self._active_transport = desired
                 self._rebuild_adapters_after_config_change(start_c210=False)
                 self._update_mode_badge()
@@ -787,16 +840,18 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                     self.show_toast("Outside home — switched to Tapo Cloud Relay")
                 else:
                     self.show_toast("Inside home — switched to Home LAN")
-                self._open_c210_stream(self._c210_quality)
+                if not self._apply_auto_privacy_for_transport(desired):
+                    self._open_c210_stream(self._c210_quality)
             elif start_c210_if_unchanged:
                 self._update_mode_badge()
-                self._open_c210_stream(self._c210_quality)
+                if not self._apply_auto_privacy_for_transport(desired):
+                    self._open_c210_stream(self._c210_quality)
 
         def _on_err(_exc: Exception) -> None:
             self._auto_probe_inflight = False
             if self._shutting_down:
                 return
-            if start_c210_if_unchanged:
+            if start_c210_if_unchanged and not self._privacy_enabled:
                 self._open_c210_stream(self._c210_quality)
 
         self._async.submit(_probe(), on_done=_on_probed, on_error=_on_err)
@@ -807,7 +862,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             return
         if not network_available:
             return
-        need_restart = self._c210_player.state in (
+        need_restart = (not self._privacy_enabled) and self._c210_player.state in (
             CameraState.ERROR,
             CameraState.SLEEPING,
             CameraState.RECONNECTING,
@@ -1120,21 +1175,50 @@ class TapoViewerWindow(Adw.ApplicationWindow):
     def _on_mock_privacy_changed(self, enabled: bool) -> None:
         GLib.idle_add(self._apply_privacy_ui, enabled)
 
-    def set_privacy_mode(self, enabled: bool) -> None:
+    def set_privacy_mode(
+        self,
+        enabled: bool,
+        *,
+        manual: bool = True,
+        reason: str | None = None,
+    ) -> None:
         """Toggle C210 privacy shutter and immediately purge any C460 cached frame."""
+        if manual:
+            self._privacy_manual_override_transport = self._active_transport
+            self._privacy_auto_active = False
         if enabled:
             # Privacy invariant: clear memory-only C460 last frame immediately!
             self._c460_card.clear_cached_frame()
 
         def _done(resulting_state: bool) -> None:
+            if not manual:
+                self._privacy_auto_active = bool(resulting_state and reason == "home_lan")
             self._apply_privacy_ui(resulting_state)
-            self.show_toast(
-                "Privacy mode enabled" if resulting_state else "Privacy mode disabled"
-            )
+            if reason == "home_lan" and resulting_state:
+                self.show_toast("At home — Tapo C210 privacy shutter closed")
+            elif reason == "away_cloud" and not resulting_state:
+                self.show_toast("Away from home — Tapo C210 re-armed")
+            else:
+                self.show_toast(
+                    "Privacy mode enabled" if resulting_state else "Privacy mode disabled"
+                )
 
         def _err(exc: Exception) -> None:
-            # Revert toggle on failure
+            if not manual:
+                self._privacy_auto_active = False
+            # Revert toggles on failure
             self._focus_view.set_privacy_mode(self._privacy_enabled)
+            self._c210_card.set_privacy_state(
+                self._privacy_enabled, auto_at_home=self._privacy_auto_active
+            )
+            if isinstance(exc, TapoCloudMfaRequiredError):
+                self._prompt_cloud_mfa(
+                    exc,
+                    retry_callback=lambda: self.set_privacy_mode(
+                        enabled, manual=manual, reason=reason
+                    ),
+                )
+                return
             self.show_toast(redact_secrets(str(exc)))
 
         self._async.submit(
@@ -1145,7 +1229,12 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
     def _apply_privacy_ui(self, enabled: bool) -> bool:
         self._privacy_enabled = bool(enabled)
+        if not self._privacy_enabled:
+            self._privacy_auto_active = False
         self._focus_view.set_privacy_mode(self._privacy_enabled)
+        self._c210_card.set_privacy_state(
+            self._privacy_enabled, auto_at_home=self._privacy_auto_active
+        )
         if self._privacy_enabled:
             self._c460_card.clear_cached_frame()
             self._c210_player.stop()
@@ -1290,6 +1379,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         prev_conn_mode = self._connection_mode
         prev_cloud_email = self._config.cloud_email
         prev_home_wifi = self._config.home_wifi_ssid
+        prev_auto_privacy = bool(self._config.auto_privacy_c210_at_home)
 
         self._config = updated
         if self._persist_config:
@@ -1335,14 +1425,28 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                 self._rebuild_adapters_after_config_change(start_c210=True)
             elif self._connection_mode == "cloud":
                 self._active_transport = "cloud"
-                self._rebuild_adapters_after_config_change(start_c210=True)
+                self._privacy_manual_override_transport = None
+                self._rebuild_adapters_after_config_change(start_c210=False)
+                if not self._apply_auto_privacy_for_transport("cloud"):
+                    self._open_c210_stream(self._c210_quality)
             elif self._connection_mode == "lan":
                 self._active_transport = "lan"
-                self._rebuild_adapters_after_config_change(start_c210=True)
+                self._privacy_manual_override_transport = None
+                self._rebuild_adapters_after_config_change(start_c210=False)
+                if not self._apply_auto_privacy_for_transport("lan"):
+                    self._open_c210_stream(self._c210_quality)
             else:
                 self._active_transport = "lan"
+                self._privacy_manual_override_transport = None
                 self._rebuild_adapters_after_config_change(start_c210=False)
                 self._start_auto_transport_probe()
+        elif bool(updated.auto_privacy_c210_at_home) != prev_auto_privacy:
+            self._privacy_manual_override_transport = None
+            if updated.auto_privacy_c210_at_home:
+                self._apply_auto_privacy_for_transport(self._active_transport, force=True)
+            else:
+                self._privacy_auto_active = False
+                self._c210_card.set_privacy_state(self._privacy_enabled, auto_at_home=False)
         elif new_scen != prev_scenario:
             self._update_mode_badge()
             self.show_toast(f"Mock C460 scenario set to: {new_scen.value}")
@@ -1519,6 +1623,9 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         if keyval in (Gdk.KEY_h, Gdk.KEY_H) and not ctrl:
             self.open_recordings(self._focused_kind or CameraKind.C210_WIRED)
             return True
+        if keyval in (Gdk.KEY_p, Gdk.KEY_P) and not ctrl:
+            self.set_privacy_mode(not self._privacy_enabled, manual=True)
+            return True
 
         # C210 Focus View PTZ controls (Arrows + WASD; Shift+S tilts down so plain S always takes Snapshot)
         if self.active_view == "focus" and self._focused_kind == CameraKind.C210_WIRED:
@@ -1557,8 +1664,10 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         # after a short delay so Wi-Fi has time to associate at the new location.
         if not self._shutting_down and not self._mock_mode and self._connection_mode == "auto":
             def _resume_probe() -> bool:
-                if not self._shutting_down and not self._privacy_enabled:
-                    self._start_auto_transport_probe(start_c210_if_unchanged=True)
+                if not self._shutting_down:
+                    self._start_auto_transport_probe(
+                        start_c210_if_unchanged=not self._privacy_enabled
+                    )
                 return GLib.SOURCE_REMOVE
 
             GLib.timeout_add(2000, _resume_probe)

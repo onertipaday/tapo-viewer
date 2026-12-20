@@ -316,6 +316,7 @@ class C210CameraCard(_BaseCameraCard):
         on_snapshot: Callable[[], None] | None = None,
         on_recordings: Callable[[], None] | None = None,
         on_toggle_mute: Callable[[], None] | None = None,
+        on_toggle_privacy: Callable[[bool], None] | None = None,
         on_disable_privacy: Callable[[], None] | None = None,
         on_retry: Callable[[], None] | None = None,
     ) -> None:
@@ -324,8 +325,27 @@ class C210CameraCard(_BaseCameraCard):
         self._on_snapshot = on_snapshot
         self._on_recordings = on_recordings
         self._on_toggle_mute = on_toggle_mute
+        self._on_toggle_privacy = on_toggle_privacy
         self._on_disable_privacy = on_disable_privacy
         self._on_retry = on_retry
+
+        # Top-right 1-click Privacy shutter toggle button
+        self._privacy_btn = Gtk.ToggleButton()
+        priv_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        priv_btn_box.append(Gtk.Image.new_from_icon_name("security-high-symbolic"))
+        self._privacy_btn_label = Gtk.Label(label="Privacy")
+        priv_btn_box.append(self._privacy_btn_label)
+        self._privacy_btn.set_child(priv_btn_box)
+        self._privacy_btn.add_css_class("glass-button")
+        self._privacy_btn.set_tooltip_text("Toggle C210 Privacy Shutter (P)")
+        self._privacy_btn.set_halign(Gtk.Align.END)
+        self._privacy_btn.set_valign(Gtk.Align.START)
+        self._privacy_btn.set_margin_end(12)
+        self._privacy_btn.set_margin_top(12)
+        self._privacy_signal_id = self._privacy_btn.connect(
+            "toggled", self._handle_privacy_toggled
+        )
+        self._overlay.add_overlay(self._privacy_btn)
 
         self._recordings_btn.connect(
             "clicked", lambda _b: self._on_recordings and self._on_recordings()
@@ -376,11 +396,11 @@ class C210CameraCard(_BaseCameraCard):
         privacy_title.add_css_class("sleep-title")
         privacy_inner.append(privacy_title)
 
-        privacy_sub = Gtk.Label(label="Camera lens is masked and live video is paused.")
-        privacy_sub.add_css_class("sleep-subtitle")
-        privacy_sub.set_wrap(True)
-        privacy_sub.set_justify(Gtk.Justification.CENTER)
-        privacy_inner.append(privacy_sub)
+        self._privacy_sub = Gtk.Label(label="Camera lens is masked and live video is paused.")
+        self._privacy_sub.add_css_class("sleep-subtitle")
+        self._privacy_sub.set_wrap(True)
+        self._privacy_sub.set_justify(Gtk.Justification.CENTER)
+        privacy_inner.append(self._privacy_sub)
 
         self._disable_privacy_btn = Gtk.Button(label="Disable Privacy Mode")
         self._disable_privacy_btn.add_css_class("suggested-action")
@@ -432,8 +452,44 @@ class C210CameraCard(_BaseCameraCard):
         return self._disable_privacy_btn
 
     @property
+    def privacy_button(self) -> Gtk.ToggleButton:
+        return self._privacy_btn
+
+    @property
+    def privacy_subtitle(self) -> str:
+        return self._privacy_sub.get_label()
+
+    @property
     def active_page_name(self) -> str:
         return self._stage_stack.get_visible_child_name() or ""
+
+    def set_privacy_state(self, enabled: bool, *, auto_at_home: bool = False) -> None:
+        """Synchronize the 1-click privacy toggle button and shield subtitle."""
+        self._privacy_btn.handler_block(self._privacy_signal_id)
+        try:
+            self._privacy_btn.set_active(bool(enabled))
+        finally:
+            self._privacy_btn.handler_unblock(self._privacy_signal_id)
+        if enabled:
+            self._privacy_btn.add_css_class("toggled-active")
+            self._privacy_btn_label.set_label("Privacy On")
+            if auto_at_home:
+                self._privacy_sub.set_label(
+                    "Auto-privacy active (Home LAN). Lens is masked and recording is paused."
+                )
+            else:
+                self._privacy_sub.set_label("Camera lens is masked and live video is paused.")
+        else:
+            self._privacy_btn.remove_css_class("toggled-active")
+            self._privacy_btn_label.set_label("Privacy")
+            self._privacy_sub.set_label("Camera lens is masked and live video is paused.")
+
+    def _handle_privacy_toggled(self, btn: Gtk.ToggleButton) -> None:
+        active = bool(btn.get_active())
+        if self._on_toggle_privacy is not None:
+            self._on_toggle_privacy(active)
+        elif not active and self._on_disable_privacy is not None:
+            self._on_disable_privacy()
 
     def set_camera_state(self, state: CameraState, message: str | None = None) -> None:
         if state == CameraState.LIVE:

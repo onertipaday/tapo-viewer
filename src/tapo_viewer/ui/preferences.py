@@ -170,6 +170,21 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
 
         page.add(cred_group)
 
+        privacy_group = Adw.PreferencesGroup(
+            title="Privacy Automation",
+            description=(
+                "Automatically rotate the Tapo C210 lens into its physical privacy shutter "
+                "while your workstation is on Home LAN, and re-arm when away."
+            ),
+        )
+        self._c210_auto_privacy_row = Adw.SwitchRow(
+            title="Auto-Privacy at Home",
+            subtitle="Close C210 physical lens shutter on Home LAN and re-open when away",
+        )
+        self._c210_auto_privacy_row.set_active(bool(self._config.auto_privacy_c210_at_home))
+        privacy_group.add(self._c210_auto_privacy_row)
+        page.add(privacy_group)
+
         diag_group = Adw.PreferencesGroup(title="Connection Diagnostics")
         test_row = Adw.ActionRow(
             title="Verify C210 Configuration",
@@ -526,6 +541,7 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             connection_mode=connection_mode,
             cloud_email=cloud_email,
             home_wifi_ssid=self._home_wifi_row.get_text().strip(),
+            auto_privacy_c210_at_home=bool(self._c210_auto_privacy_row.get_active()),
         )
 
     def apply_changes(self, *, close_after: bool = False) -> AppConfig:

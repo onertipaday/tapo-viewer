@@ -2,7 +2,7 @@
 
 Fast, native **GTK4 + Libadwaita + GStreamer** Linux desktop viewer designed for an asymmetric two-camera TP-Link Tapo setup:
 
-- **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local & remote PTZ, presets, and physical privacy shutter — **no mandatory `go2rtc` sidecar**.
+- **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local & remote PTZ, presets, 1-click dashboard physical privacy shutter (`P`), and optional **Auto-Privacy at Home** (closes lens shutter on Home LAN, re-arms when away) — **no mandatory `go2rtc` sidecar**.
 - **Tapo C460 KIT (Outdoor, battery + solar):** Strictly **on-demand Click-to-Wake** (never auto-wakes on launch, never polled in background). Shows a memory-only timestamped last frame while sleeping, an always-visible `[● LIVE countdown | +2m | End Live View]` safety bar while live, automatic teardown on timer expiry / window close / laptop suspend (`org.freedesktop.login1` `PrepareForSleep`), real battery & solar telemetry during active wakes, **Hybrid 4K UHD (`3840×2160` H.265)** upgrade on demand, and isolated ephemeral `go2rtc` handling with `0600` runtime config and `PR_SET_PDEATHSIG` orphan protection.
 - **Hybrid Home LAN + Tapo Cloud Relay:** Works automatically both inside your house (fast LAN) and away from home (encrypted Tapo Cloud Relay with 2FA/MFA support) — **zero port forwarding and zero extra home server required**.
 - **SD-Card Recordings Timeline & One-Click MP4 Export:** Browse the last 14 days of microSD recordings on both cameras (inside or outside home), filter Motion Events, play instantly, or export lossless MP4s to `~/Videos/Tapo/`.
@@ -119,6 +119,7 @@ The probe reads secrets interactively or from GNOME Keyring, redacts all credent
 - `Arrow keys` / `WASD`: Pan & tilt C210 in Focus view
 - `S`: Save snapshot PNG to `~/Pictures/Tapo`
 - `H`: Open SD-Card Recordings timeline & MP4 downloader (`~/Videos/Tapo`)
+- `P`: Toggle Tapo C210 physical privacy shutter
 - `M`: Mute / unmute audio (muted by default)
 - `F`: Toggle fullscreen
 - `Ctrl+G`: Toggle compact Glance mode (`680×420`)

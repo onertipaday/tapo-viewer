@@ -471,6 +471,82 @@ class TestUiSmoke(unittest.TestCase):
         finally:
             win.shutdown()
 
+    def test_c210_dashboard_privacy_button_shortcut_and_auto_privacy_at_home(self) -> None:
+        self._require_display()
+        cfg = AppConfig(mock_mode=True, auto_privacy_c210_at_home=False)
+        win = TapoViewerWindow(
+            config=cfg,
+            credential_store=MemoryCredentialStore(),
+            mock_mode=True,
+            mock_wake_delay_s=0.05,
+            persist_config=False,
+        )
+        try:
+            self.assertTrue(
+                _pump_glib(3.0, lambda: win.c210_card.camera_state == CameraState.LIVE)
+            )
+            self.assertFalse(win.c210_card.privacy_button.get_active())
+
+            # 1. Clicking 1-click Privacy toggle on the C210 dashboard card activates privacy
+            win.c210_card.privacy_button.set_active(True)
+            self.assertTrue(_pump_glib(1.5, lambda: win.privacy_enabled))
+            self.assertEqual(win.c210_card.camera_state, CameraState.PRIVACY)
+            self.assertTrue(win.c210_card.privacy_button.get_active())
+
+            # 2. Pressing 'P' toggles privacy back OFF and restores LIVE video
+            win.handle_key_press(Gdk.KEY_p, Gdk.ModifierType.NO_MODIFIER_MASK)
+            self.assertTrue(
+                _pump_glib(
+                    3.0,
+                    lambda: (not win.privacy_enabled and win.c210_player.state == CameraState.LIVE),
+                )
+            )
+            self.assertFalse(win.c210_card.privacy_button.get_active())
+
+            # 3. Preferences dialog exposes & collects auto_privacy_c210_at_home
+            dlg = TapoPreferencesDialog(cfg, MemoryCredentialStore())
+            self.assertFalse(dlg._c210_auto_privacy_row.get_active())
+            dlg._c210_auto_privacy_row.set_active(True)
+            collected = dlg.collect_config()
+            self.assertTrue(collected.auto_privacy_c210_at_home)
+
+            # 4. Auto-privacy at home: activates on 'lan', respects manual override on 'lan',
+            #    re-arms on 'cloud', and activates again when returning to 'lan'
+            win._config.auto_privacy_c210_at_home = True
+            win._active_transport = "lan"
+            win._privacy_manual_override_transport = None
+            self.assertTrue(win._apply_auto_privacy_for_transport("lan"))
+            self.assertTrue(_pump_glib(1.5, lambda: win.privacy_enabled))
+            self.assertIn("Auto-privacy active (Home LAN)", win.c210_card.privacy_subtitle)
+
+            # Manual override while still on Home LAN must not be fought by repeat probes
+            win.set_privacy_mode(False, manual=True)
+            self.assertTrue(
+                _pump_glib(
+                    3.0,
+                    lambda: (not win.privacy_enabled and win.c210_player.state == CameraState.LIVE),
+                )
+            )
+            self.assertFalse(win._apply_auto_privacy_for_transport("lan"))
+            self.assertFalse(win.privacy_enabled)
+
+            # Re-enable auto-privacy at home (simulating fresh home arrival), then leave to 'cloud'
+            win._privacy_manual_override_transport = None
+            self.assertTrue(win._apply_auto_privacy_for_transport("lan"))
+            self.assertTrue(_pump_glib(1.5, lambda: win.privacy_enabled))
+
+            win._active_transport = "cloud"
+            win._privacy_manual_override_transport = None
+            self.assertTrue(win._apply_auto_privacy_for_transport("cloud"))
+            self.assertTrue(
+                _pump_glib(
+                    3.0,
+                    lambda: (not win.privacy_enabled and win.c210_player.state == CameraState.LIVE),
+                )
+            )
+        finally:
+            win.shutdown()
+
     def test_cli_arg_parser_and_app_creation(self) -> None:
         parser = build_arg_parser()
         args = parser.parse_args(["--mock", "--compact", "--scenario", "zero_byte"])

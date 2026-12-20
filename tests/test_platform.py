@@ -140,6 +140,7 @@ class TestConfig(unittest.TestCase):
             self.assertTrue(cfg.muted_by_default)
             self.assertFalse(cfg.compact_mode)
             self.assertEqual(cfg.default_c460_seconds, 120)
+            self.assertFalse(cfg.auto_privacy_c210_at_home)
             self.assertEqual(len(cfg.cameras), 2)
             kinds = {c.kind for c in cfg.cameras}
             self.assertEqual(kinds, {CameraKind.C210_WIRED, CameraKind.C460_BATTERY})
@@ -177,6 +178,7 @@ class TestConfig(unittest.TestCase):
                 default_c460_seconds=180,
                 mock_mode=True,
                 mock_scenario="delayed_wake",
+                auto_privacy_c210_at_home=True,
             )
             saved = save_config(cfg, path)
             self.assertEqual(saved, path)
@@ -200,6 +202,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.default_c460_seconds, 180)
             self.assertEqual(loaded.mock_mode, True)
             self.assertEqual(loaded.mock_scenario, "delayed_wake")
+            self.assertTrue(loaded.auto_privacy_c210_at_home)
             self.assertEqual(len(loaded.cameras), 2)
             self.assertEqual(loaded.cameras[0].name, 'Living "Room" C210')
             self.assertEqual(loaded.cameras[0].host, "192.168.1.42")
