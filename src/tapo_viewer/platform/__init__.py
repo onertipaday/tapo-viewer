@@ -25,6 +25,7 @@ from tapo_viewer.platform.paths import (
     config_dir,
     config_file,
     data_dir,
+    recordings_dir,
     runtime_dir,
     snapshots_dir,
 )
@@ -55,6 +56,7 @@ __all__ = [
     "get_active_network_connections",
     "get_current_wifi_ssid",
     "load_config",
+    "recordings_dir",
     "redact_secrets",
     "runtime_dir",
     "save_config",

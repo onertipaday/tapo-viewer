@@ -123,6 +123,16 @@ def snapshots_dir(*, create: bool = True) -> Path:
     return target
 
 
+def recordings_dir(*, create: bool = True) -> Path:
+    """Return ``~/Videos/Tapo`` (or ``$TAPO_VIEWER_RECORDINGS_DIR`` override)."""
+    override = os.environ.get("TAPO_VIEWER_RECORDINGS_DIR", "").strip()
+    target = Path(override).expanduser() if override else (Path.home() / "Videos" / "Tapo")
+    assert_not_in_dropbox(target)
+    if create:
+        target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def data_dir(*, create: bool = True) -> Path:
     """Return ``$XDG_DATA_HOME/tapo-viewer`` or ``~/.local/share/tapo-viewer``."""
     xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()

@@ -103,6 +103,23 @@ class SessionSnapshot:
     active_endpoint: StreamEndpoint | None = None
 
 
+@dataclass(slots=True)
+class RecordingClip:
+    """Single SD-card recording segment returned by a Tapo camera."""
+
+    start_ts: int
+    end_ts: int
+    video_type: int = 2  # 1 = continuous, 2 = motion/event
+
+    @property
+    def duration_seconds(self) -> int:
+        return max(0, int(self.end_ts) - int(self.start_ts))
+
+    @property
+    def is_motion(self) -> bool:
+        return self.video_type != 1
+
+
 class StreamAdapter(ABC):
     """Abstract media stream adapter for wired or on-demand battery cameras."""
 
@@ -158,6 +175,7 @@ __all__ = [
     "ConnectionMode",
     "ControlAdapter",
     "PlaybackMetrics",
+    "RecordingClip",
     "SessionSnapshot",
     "SessionTelemetry",
     "StreamAdapter",

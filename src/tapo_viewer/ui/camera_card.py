@@ -200,6 +200,11 @@ class _BaseCameraCard(Gtk.Box):
         self._action_bar.set_margin_bottom(12)
         self._action_bar.set_opacity(0.0)
 
+        self._recordings_btn = Gtk.Button.new_from_icon_name("document-open-recent-symbolic")
+        self._recordings_btn.add_css_class("card-action-btn")
+        self._recordings_btn.set_tooltip_text("SD-Card Recordings (H)")
+        self._action_bar.append(self._recordings_btn)
+
         self._snapshot_btn = Gtk.Button.new_from_icon_name("camera-photo-symbolic")
         self._snapshot_btn.add_css_class("card-action-btn")
         self._snapshot_btn.set_tooltip_text("Take Snapshot (S)")
@@ -309,6 +314,7 @@ class C210CameraCard(_BaseCameraCard):
         *,
         on_expand: Callable[[], None] | None = None,
         on_snapshot: Callable[[], None] | None = None,
+        on_recordings: Callable[[], None] | None = None,
         on_toggle_mute: Callable[[], None] | None = None,
         on_disable_privacy: Callable[[], None] | None = None,
         on_retry: Callable[[], None] | None = None,
@@ -316,10 +322,14 @@ class C210CameraCard(_BaseCameraCard):
         super().__init__(config, subtitle="Indoor")
         self._on_expand = on_expand
         self._on_snapshot = on_snapshot
+        self._on_recordings = on_recordings
         self._on_toggle_mute = on_toggle_mute
         self._on_disable_privacy = on_disable_privacy
         self._on_retry = on_retry
 
+        self._recordings_btn.connect(
+            "clicked", lambda _b: self._on_recordings and self._on_recordings()
+        )
         self._snapshot_btn.connect("clicked", lambda _b: self._on_snapshot and self._on_snapshot())
         self._mute_btn.connect("clicked", lambda _b: self._on_toggle_mute and self._on_toggle_mute())
         self._expand_btn.connect("clicked", lambda _b: self._on_expand and self._on_expand())
@@ -475,6 +485,7 @@ class C460CameraCard(_BaseCameraCard):
         on_end_live_view: Callable[[], None] | None = None,
         on_expand: Callable[[], None] | None = None,
         on_snapshot: Callable[[], None] | None = None,
+        on_recordings: Callable[[], None] | None = None,
         on_toggle_mute: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(config, subtitle="Outdoor")
@@ -484,6 +495,7 @@ class C460CameraCard(_BaseCameraCard):
         self._on_end_live_view = on_end_live_view
         self._on_expand = on_expand
         self._on_snapshot = on_snapshot
+        self._on_recordings = on_recordings
         self._on_toggle_mute = on_toggle_mute
 
         # Memory-only cached last frame (NEVER persisted to disk)
@@ -491,6 +503,9 @@ class C460CameraCard(_BaseCameraCard):
         self._cached_seen_at: float | None = None
         self._last_telemetry: SessionTelemetry | None = None
 
+        self._recordings_btn.connect(
+            "clicked", lambda _b: self._on_recordings and self._on_recordings()
+        )
         self._snapshot_btn.connect("clicked", lambda _b: self._on_snapshot and self._on_snapshot())
         self._mute_btn.connect("clicked", lambda _b: self._on_toggle_mute and self._on_toggle_mute())
         self._expand_btn.connect("clicked", lambda _b: self._on_expand and self._on_expand())
@@ -553,6 +568,15 @@ class C460CameraCard(_BaseCameraCard):
         self._wake_btn.set_margin_top(6)
         self._wake_btn.connect("clicked", lambda _b: self._on_wake and self._on_wake())
         sleep_center.append(self._wake_btn)
+
+        self._sleep_recordings_btn = Gtk.Button(label="SD Recordings")
+        self._sleep_recordings_btn.add_css_class("flat")
+        self._sleep_recordings_btn.add_css_class("pill")
+        self._sleep_recordings_btn.set_tooltip_text("Browse & download C460 SD-card clips (on-demand)")
+        self._sleep_recordings_btn.connect(
+            "clicked", lambda _b: self._on_recordings and self._on_recordings()
+        )
+        sleep_center.append(self._sleep_recordings_btn)
 
         self._sleep_scrim.append(sleep_center)
         sleep_overlay.add_overlay(self._sleep_scrim)

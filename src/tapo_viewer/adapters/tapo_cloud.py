@@ -26,14 +26,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import http.client
 import json
 import logging
+import os
 import platform
+import re
+import shutil
 import socket
 import ssl
+import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -49,6 +57,7 @@ from tapo_viewer.contracts import (
     CameraKind,
     CameraState,
     ControlAdapter,
+    RecordingClip,
     SessionTelemetry,
     StreamAdapter,
     StreamEndpoint,
@@ -60,6 +69,7 @@ from tapo_viewer.platform.keyring import (
     CredentialStoreBase,
     redact_secrets,
 )
+from tapo_viewer.platform.paths import assert_not_in_dropbox, runtime_dir
 
 logger = logging.getLogger(__name__)
 
@@ -974,6 +984,504 @@ class TapoCloudClient:
         except TapoCloudError:
             logger.debug("Cloud telemetry read failed during active session", exc_info=True)
             return None
+
+    # ------------------------------------------------------------------
+    # SD-Card Recordings Timeline & Cloud Playback Download
+    # ------------------------------------------------------------------
+
+    def get_sd_recording_dates(
+        self,
+        device: dict[str, Any],
+        *,
+        days: int = 14,
+    ) -> tuple[bool, list[str], dict[str, str]]:
+        """Return ``(sd_available, dates_desc_yyyymmdd, sd_info)`` for ``device``."""
+        span = max(1, min(int(days), 31))
+        now_local = datetime.now().astimezone()
+        start_date = (now_local - timedelta(days=span)).strftime("%Y%m%d")
+        end_date = now_local.strftime("%Y%m%d")
+
+        responses = self.services_sync(
+            device,
+            [
+                {"method": "getSdCardStatus", "params": {"harddisk_manage": {"table": ["hd_info"]}}},
+                {
+                    "method": "searchDateWithVideo",
+                    "params": {
+                        "playback": {
+                            "search_year_utility": {
+                                "channel": [0],
+                                "start_date": start_date,
+                                "end_date": end_date,
+                            }
+                        }
+                    },
+                },
+            ],
+            timeout_s=15.0,
+        )
+        if len(responses) < 2:
+            raise TapoCloudError("Incomplete SD recording response from camera")
+
+        sd_resp = self._check_service_response([responses[0]], "getSdCardStatus")
+        date_resp = self._check_service_response([responses[1]], "searchDateWithVideo")
+
+        sd_info: dict[str, str] = {}
+        hd_list = ((sd_resp.get("result") or {}).get("harddisk_manage") or {}).get("hd_info") or []
+        if isinstance(hd_list, list):
+            for entry in hd_list:
+                if isinstance(entry, dict):
+                    for val in entry.values():
+                        if isinstance(val, dict):
+                            sd_info["status"] = str(val.get("status") or "")
+                            sd_info["total_space"] = str(val.get("total_space") or "")
+                            sd_info["free_space"] = str(val.get("free_space") or "")
+                            break
+
+        dates: set[str] = set()
+        raw_results = ((date_resp.get("result") or {}).get("playback") or {}).get("search_results") or []
+        if isinstance(raw_results, list):
+            for item in raw_results:
+                if isinstance(item, dict):
+                    for val in item.values():
+                        if isinstance(val, dict) and val.get("date"):
+                            dstr = str(val["date"]).strip()
+                            if re.fullmatch(r"\d{8}", dstr):
+                                dates.add(dstr)
+
+        sd_available = bool(sd_info) or bool(dates)
+        return sd_available, sorted(dates, reverse=True), sd_info
+
+    def _get_playback_user_id(self, device: dict[str, Any]) -> int:
+        responses = self.services_sync(
+            device,
+            [{"method": "getUserID", "params": {"system": {"get_user_id": "null"}}}],
+            timeout_s=12.0,
+        )
+        first = self._check_service_response(responses, "getUserID")
+        uid = int((first.get("result") or {}).get("user_id") or 0)
+        if uid <= 0:
+            raise TapoCloudError("Camera returned no playback user ID")
+        return uid
+
+    def list_recordings_for_day(
+        self,
+        device: dict[str, Any],
+        date_yyyymmdd: str,
+    ) -> list[RecordingClip]:
+        """Return SD recording clips (newest first) for a ``YYYYMMDD`` day."""
+        if not re.fullmatch(r"\d{8}", date_yyyymmdd):
+            raise ValueError("date_yyyymmdd must use YYYYMMDD format")
+
+        user_id = self._get_playback_user_id(device)
+        page_size = 50
+        raw_items: list[dict[str, Any]] = []
+        prev_sig: str | None = None
+
+        for page_start in range(0, 2000, page_size):
+            responses = self.services_sync(
+                device,
+                [
+                    {
+                        "method": "searchVideoOfDay",
+                        "params": {
+                            "playback": {
+                                "search_video_utility": {
+                                    "channel": 0,
+                                    "date": date_yyyymmdd,
+                                    "start_index": page_start,
+                                    "end_index": page_start + page_size - 1,
+                                    "id": user_id,
+                                }
+                            }
+                        },
+                    }
+                ],
+                timeout_s=15.0,
+            )
+            first = self._check_service_response(responses, "searchVideoOfDay")
+            items = ((first.get("result") or {}).get("playback") or {}).get("search_video_results") or []
+            if not isinstance(items, list) or not items:
+                break
+            sig = json.dumps(items, sort_keys=True, default=str)
+            if sig == prev_sig:
+                break
+            prev_sig = sig
+            raw_items.extend(it for it in items if isinstance(it, dict))
+            if len(items) < page_size:
+                break
+
+        clips: list[RecordingClip] = []
+        seen: set[tuple[int, int]] = set()
+        for item in raw_items:
+            for val in item.values():
+                if not isinstance(val, dict):
+                    continue
+                try:
+                    st = int(val.get("startTime") or 0)
+                    et = int(val.get("endTime") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if st <= 0 or et <= st or (st, et) in seen:
+                    continue
+                seen.add((st, et))
+                vtype = int(val.get("vedio_type", val.get("video_type", 2)) or 2)
+                clips.append(RecordingClip(start_ts=st, end_ts=et, video_type=vtype))
+
+        clips.sort(key=lambda c: c.start_ts, reverse=True)
+        return clips
+
+    def download_recording_mp4(
+        self,
+        device: dict[str, Any],
+        start_ts: int,
+        end_ts: int,
+        out_path: Path,
+        *,
+        progress: Callable[[int, str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Path:
+        """Download an SD-card recording over Tapo Cloud playback relay and save as MP4.
+
+        Always sends the playback ``stop`` frame on exit/cancel so the camera's
+        single playback slot is freed and battery cameras return to sleep.
+        """
+        if end_ts <= start_ts:
+            raise ValueError("end_ts must be after start_ts")
+        target_path = Path(out_path).expanduser()
+        assert_not_in_dropbox(target_path)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+
+        device_id = str(device.get("deviceId") or "")
+        if not device_id:
+            raise TapoCloudError("Camera metadata missing deviceId")
+
+        if progress:
+            progress(5, "Connecting to playback relay…")
+
+        client_id = self._get_playback_user_id(device)
+        self.discover_cipc_url()
+
+        def _req_playback_relay() -> dict[str, Any]:
+            player_id = str(uuid.uuid4())
+            track_id = f"tapo-viewer-playback-{device_id}-{start_ts}"
+            req_param = {
+                "cloudType": 2,
+                "customParams": '{"audio_config":{"encode_type":"G711ulaw","sample_rate":"16"}}',
+                "dataTimeoutCount": 0,
+                "deviceId": device_id,
+                "deviceType": str(device.get("deviceType") or "SMART.IPCAMERA"),
+                "playerId": player_id,
+                "preConnection": 0,
+                "resolution": "HD",
+                "rootCaVer": "1",
+                "streamType": 1,
+                "trackId": track_id,
+            }
+            resp = self._post_cipc("/v2/relay/request", req_param, player_id)
+            code = _error_code(resp)
+            rinfo = _result_of(resp)
+            if code != 0 or not rinfo:
+                raise TapoCloudError(f"Playback relay request rejected (code {code})")
+            return {"info": rinfo, "player_id": player_id, "track_id": track_id}
+
+        relay_bundle = self._call_with_reauth(_req_playback_relay)
+        rinfo = relay_bundle["info"]
+        player_id = str(relay_bundle["player_id"])
+        track_id = str(relay_bundle["track_id"])
+        relay_url = str(rinfo.get("relayUrl") or "")
+        relay_token = str(rinfo.get("relayToken") or rinfo.get("sessionToken") or "")
+        if not relay_url or not relay_token:
+            raise TapoCloudError("Playback relay response missing URL or token")
+
+        parsed = urlsplit(relay_url if "://" in relay_url else "https://" + relay_url)
+        host = parsed.hostname or ""
+        dial_host = str(rinfo.get("relayIp") or host)
+        if not host:
+            raise TapoCloudError("Playback relay URL missing hostname")
+        path = (parsed.path or "/") + (f"?{parsed.query}&retryTime=0" if parsed.query else "?retryTime=0")
+
+        headers = {
+            "Host": host,
+            "User-Agent": f"Client={_APP_NAME} Android {_APP_VERSION}/1.3",
+            "Accept": "*/*",
+            "Keep-Relay": "3600",
+            "Content-Type": "multipart/mixed;boundary=--client-stream-boundary--",
+            "Content-Length": "9223372036854775807",
+            "X-token": relay_token,
+            "X-Client-Model": "OnTapo",
+            "X-Client-UUID": player_id,
+            "X-Track-Id": track_id,
+            "X-Redirect-Times": "0",
+            "X-Pull-Mode": "2",
+            "X-Compete": "1",
+            "X-Version": "2.0",
+            "X-Arrive-Latency": "200",
+            "Connection": "Keep-alive",
+        }
+        if rinfo.get("elbCookie"):
+            headers["Cookie"] = str(rinfo["elbCookie"])
+
+        raw_head = (
+            f"POST {path} HTTP/1.1\r\n"
+            + "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+            + "\r\n"
+        ).encode("ascii")
+
+        seq = 1000 + (int(start_ts) % 20000)
+        playback_req = _build_relay_control_frame(
+            {
+                "type": "request",
+                "seq": seq,
+                "params": {
+                    "playback": {
+                        "client_id": client_id,
+                        "channels": [0, 1],
+                        "scale": "1/1",
+                        "start_time": str(int(start_ts)),
+                        "end_time": str(int(end_ts)),
+                        "event_type": [1, 2],
+                    },
+                    "method": "get",
+                },
+            }
+        )
+
+        # Write raw MPEG-TS into XDG runtime dir outside Dropbox, then remux atomically to MP4.
+        tmp_dir = runtime_dir(create=True)
+        ts_path = tmp_dir / f"recording-{uuid.uuid4().hex[:10]}.ts"
+        mp4_tmp = tmp_dir / f"recording-{uuid.uuid4().hex[:10]}.mp4"
+        bytes_written = 0
+        requested_secs = max(1, int(end_ts) - int(start_ts))
+        pts_tracker = _MpegTsPtsTracker()
+
+        if progress:
+            progress(15, "Starting camera playback…")
+
+        try:
+            with socket.create_connection((dial_host, parsed.port or 443), timeout=20.0) as plain:
+                with self._ssl_context.wrap_socket(plain, server_hostname=host) as sock:
+                    buf = bytearray()
+                    try:
+                        sock.settimeout(20.0)
+                        sock.sendall(raw_head + playback_req)
+                        status_line = _read_stream_line(sock, buf).decode("latin1", "replace")
+                        while True:
+                            hline = _read_stream_line(sock, buf)
+                            if not hline:
+                                break
+                        if " 200 " not in status_line:
+                            raise TapoCloudError(f"Playback relay rejected request: {status_line}")
+
+                        if progress:
+                            progress(22, "Downloading clip…")
+
+                        part_count = 0
+                        ctrl_seq = seq + 1
+                        session_id = ""
+                        deadline = time.monotonic() + max(requested_secs + 120, 150)
+
+                        with ts_path.open("wb") as out_f:
+                            while time.monotonic() < deadline:
+                                if cancel_event is not None and cancel_event.is_set():
+                                    raise TapoCloudError("Download cancelled")
+                                try:
+                                    bline = _read_stream_line(sock, buf)
+                                except socket.timeout:
+                                    if bytes_written > 0:
+                                        break
+                                    raise TapoCloudError("Playback relay timed out waiting for video") from None
+                                except EOFError:
+                                    if bytes_written > 0:
+                                        break
+                                    raise TapoCloudError("Playback relay closed before sending media") from None
+                                if b"--device-stream-boundary--" not in bline:
+                                    continue
+
+                                ph: dict[str, str] = {}
+                                while True:
+                                    hl = _read_stream_line(sock, buf)
+                                    if not hl:
+                                        break
+                                    if b":" in hl:
+                                        k, v = hl.decode("latin1").split(":", 1)
+                                        ph[k.strip().lower()] = v.strip()
+                                length = int(ph.get("content-length", "0") or "0")
+                                if length <= 0 or length > (64 << 20):
+                                    continue
+                                payload = _read_stream_exact(sock, buf, length)
+                                part_count += 1
+                                ctype = ph.get("content-type", "").lower()
+                                data_seq = ph.get("x-data-sequence", "")
+                                if ph.get("x-session-id"):
+                                    session_id = ph["x-session-id"]
+
+                                if "video/mp2t" in ctype:
+                                    out_f.write(payload)
+                                    bytes_written += len(payload)
+                                    pts_tracker.update(payload)
+                                    if progress:
+                                        ratio = min(pts_tracker.seconds() / requested_secs, 1.0)
+                                        progress(22 + round(ratio * 60), "Downloading clip…")
+                                    sock.settimeout(3.0)
+                                    if pts_tracker.seconds() >= requested_secs + 1.0:
+                                        break
+                                elif "json" in ctype:
+                                    text = payload.decode("latin1", "replace")
+                                    try:
+                                        ctrl = json.loads(text)
+                                    except json.JSONDecodeError:
+                                        ctrl = {}
+                                    if isinstance(ctrl, dict):
+                                        params = ctrl.get("params") if isinstance(ctrl.get("params"), dict) else {}
+                                        sid = (
+                                            ctrl.get("session_id")
+                                            or ctrl.get("sessionId")
+                                            or params.get("session_id")
+                                            or params.get("sessionId")
+                                        )
+                                        if sid:
+                                            session_id = str(sid)
+                                    if '"error_code":' in text and '"error_code":0' not in text:
+                                        raise TapoCloudError("Camera refused SD recording playback")
+                                    if "playback_done" in text or "playfinished" in text:
+                                        break
+
+                                if part_count % 25 == 0 and data_seq and session_id:
+                                    ack = _build_relay_control_frame(
+                                        {"type": "notification", "params": {"event_type": "stream_sequence"}},
+                                        sequence=ctrl_seq,
+                                        data_received=data_seq,
+                                        session_id=session_id,
+                                    )
+                                    sock.sendall(ack)
+                                    ctrl_seq += 1
+                    finally:
+                        with contextlib.suppress(Exception):
+                            stop_frame = _build_relay_control_frame(
+                                {
+                                    "type": "request",
+                                    "seq": seq + 1,
+                                    "params": {
+                                        "playback": {"client_id": client_id, "channels": [0, 1]},
+                                        "method": "stop",
+                                    },
+                                }
+                            )
+                            sock.sendall(stop_frame)
+
+            if bytes_written == 0:
+                raise TapoCloudError("Playback relay returned no video data")
+
+            if progress:
+                progress(86, "Converting to MP4…")
+
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg and target_path.suffix.lower() == ".mp4":
+                cmd = [
+                    ffmpeg,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(ts_path),
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "96k",
+                    "-movflags",
+                    "+faststart",
+                    str(mp4_tmp),
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+                if proc.returncode != 0 or not mp4_tmp.is_file():
+                    # Retry video-only copy if audio track is absent/incompatible
+                    cmd_v = [
+                        ffmpeg,
+                        "-y",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-i",
+                        str(ts_path),
+                        "-an",
+                        "-c:v",
+                        "copy",
+                        "-movflags",
+                        "+faststart",
+                        str(mp4_tmp),
+                    ]
+                    proc2 = subprocess.run(cmd_v, capture_output=True, text=True, timeout=60, check=False)
+                    if proc2.returncode != 0 or not mp4_tmp.is_file():
+                        raise TapoCloudError(
+                            f"MP4 remux failed: {(proc2.stderr or proc.stderr).strip()[:160]}"
+                        )
+                shutil.move(str(mp4_tmp), str(target_path))
+            else:
+                shutil.move(str(ts_path), str(target_path))
+
+            if progress:
+                progress(100, "Ready")
+            return target_path
+        finally:
+            ts_path.unlink(missing_ok=True)
+            mp4_tmp.unlink(missing_ok=True)
+
+
+class _MpegTsPtsTracker:
+    """Minimal MPEG-TS PTS elapsed-seconds tracker for bounded clip downloads."""
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+        self._first_pts: int | None = None
+        self._last_pts: int | None = None
+
+    def update(self, payload: bytes) -> None:
+        self._buf.extend(payload)
+        while len(self._buf) >= 188:
+            if self._buf[0] != 0x47:
+                sync = self._buf.find(0x47, 1)
+                if sync < 0:
+                    self._buf.clear()
+                    return
+                del self._buf[:sync]
+                continue
+            pkt = bytes(self._buf[:188])
+            del self._buf[:188]
+            pusi = (pkt[1] & 0x40) != 0
+            afc = (pkt[3] >> 4) & 0x03
+            if not pusi or afc in (0, 2):
+                continue
+            pos = 4
+            if afc == 3:
+                pos += 1 + pkt[4]
+            if pos + 14 > 188 or pkt[pos : pos + 3] != b"\x00\x00\x01":
+                continue
+            flags = pkt[pos + 7]
+            if (flags & 0x80) == 0:
+                continue
+            p = pkt[pos + 9 : pos + 14]
+            pts = (
+                ((p[0] & 0x0E) << 29)
+                | (p[1] << 22)
+                | ((p[2] & 0xFE) << 14)
+                | (p[3] << 7)
+                | ((p[4] & 0xFE) >> 1)
+            )
+            if self._first_pts is None:
+                self._first_pts = pts
+            self._last_pts = pts
+
+    def seconds(self) -> float:
+        if self._first_pts is None or self._last_pts is None:
+            return 0.0
+        delta = (self._last_pts - self._first_pts) & ((1 << 33) - 1)
+        if delta > (1 << 32):
+            return 0.0
+        return delta / 90000.0
 
 
 # ---------------------------------------------------------------------------

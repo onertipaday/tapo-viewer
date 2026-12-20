@@ -66,6 +66,7 @@ from tapo_viewer.platform.suspend import SuspendMonitor
 from tapo_viewer.ui.camera_card import C210CameraCard, C460CameraCard
 from tapo_viewer.ui.focus_view import FocusView
 from tapo_viewer.ui.preferences import TapoPreferencesDialog
+from tapo_viewer.ui.recordings import TapoRecordingsDialog
 
 logger = logging.getLogger(__name__)
 
@@ -530,6 +531,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             self._c210_config,
             on_expand=lambda: self.enter_focus(CameraKind.C210_WIRED),
             on_snapshot=lambda: self.take_snapshot(CameraKind.C210_WIRED),
+            on_recordings=lambda: self.open_recordings(CameraKind.C210_WIRED),
             on_toggle_mute=lambda: self.toggle_mute(CameraKind.C210_WIRED),
             on_disable_privacy=lambda: self.set_privacy_mode(False),
             on_retry=self._reconnect_c210,
@@ -542,6 +544,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             on_end_live_view=self.end_c460_live_view,
             on_expand=lambda: self.enter_focus(CameraKind.C460_BATTERY),
             on_snapshot=lambda: self.take_snapshot(CameraKind.C460_BATTERY),
+            on_recordings=lambda: self.open_recordings(CameraKind.C460_BATTERY),
             on_toggle_mute=lambda: self.toggle_mute(CameraKind.C460_BATTERY),
         )
 
@@ -554,6 +557,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._focus_view = FocusView(
             on_back=self.exit_focus,
             on_snapshot=lambda: self.take_snapshot(self._focused_kind),
+            on_recordings=lambda: self.open_recordings(self._focused_kind or CameraKind.C210_WIRED),
             on_toggle_mute=lambda: self.toggle_mute(self._focused_kind),
             on_toggle_fullscreen=self.toggle_fullscreen,
             on_ptz_move=self._on_ptz_move,
@@ -1258,6 +1262,25 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         dialog.present(self)
         return dialog
 
+    def open_recordings(self, kind: CameraKind | None = None) -> TapoRecordingsDialog:
+        """Open the SD-Card Recordings Timeline & MP4 Downloader for a camera."""
+        target_kind = kind or self._focused_kind or CameraKind.C210_WIRED
+        cam_cfg = (
+            self._c460_config
+            if target_kind == CameraKind.C460_BATTERY
+            else self._c210_config
+        )
+        cloud_client = None if self._mock_mode else self._get_cloud_client()
+        dialog = TapoRecordingsDialog(
+            cam_cfg,
+            cloud_client=cloud_client,
+            mock_mode=self._mock_mode,
+            on_toast=self.show_toast,
+            on_mfa_required=lambda exc: self._prompt_cloud_mfa(exc),
+        )
+        dialog.present(self)
+        return dialog
+
     def _on_preferences_saved(self, updated: AppConfig) -> None:
         prev_mock = self._mock_mode
         prev_scenario = self._mock_scenario
@@ -1492,6 +1515,9 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             return True
         if keyval in (Gdk.KEY_m, Gdk.KEY_M) and not ctrl:
             self.toggle_mute()
+            return True
+        if keyval in (Gdk.KEY_h, Gdk.KEY_H) and not ctrl:
+            self.open_recordings(self._focused_kind or CameraKind.C210_WIRED)
             return True
 
         # C210 Focus View PTZ controls (Arrows + WASD; Shift+S tilts down so plain S always takes Snapshot)

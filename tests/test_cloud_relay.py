@@ -24,6 +24,7 @@ from tapo_viewer.contracts import (
     CameraConfig,
     CameraKind,
     CameraState,
+    RecordingClip,
     SessionTelemetry,
     StreamAdapter,
     StreamEndpoint,
@@ -32,6 +33,7 @@ from tapo_viewer.contracts import (
 from tapo_viewer.media.player import GstCameraPlayer
 from tapo_viewer.platform.config import AppConfig, default_cameras, load_config, save_config
 from tapo_viewer.platform.network import detect_transport
+from tapo_viewer.platform.paths import recordings_dir
 from tapo_viewer.platform.keyring import (
     ACCOUNT_C460_CLOUD,
     ACCOUNT_TAPO_CLOUD_SESSION,
@@ -355,6 +357,38 @@ class TestTapoCloudUnit(unittest.TestCase):
             )
         self.assertEqual(transport, "cloud")
         self.assertEqual(reason, "lan_unreachable")
+
+    def test_recording_clip_and_recordings_dir(self) -> None:
+        from tapo_viewer.ui.recordings import format_clip_duration, format_date_label
+
+        clip = RecordingClip(start_ts=1797721200, end_ts=1797721313, video_type=2)
+        self.assertEqual(clip.duration_seconds, 113)
+        self.assertTrue(clip.is_motion)
+        self.assertEqual(format_clip_duration(49), "49s")
+        self.assertEqual(format_clip_duration(113), "1m 53s")
+        self.assertIn("2026", format_date_label("20261220"))
+
+        rec_dir = recordings_dir(create=False)
+        self.assertNotIn("Dropbox", str(rec_dir))
+
+    def test_recordings_dialog_mock_mode_smoke(self) -> None:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gdk, GLib
+
+        if Gdk.Display.get_default() is None:
+            self.skipTest("No GDK display available")
+
+        from tapo_viewer.ui.recordings import TapoRecordingsDialog
+
+        dlg = TapoRecordingsDialog(default_cameras()[1], mock_mode=True)
+        ctx = GLib.MainContext.default()
+        for _ in range(10):
+            if not ctx.iteration(False):
+                break
+        self.assertEqual(len(dlg._dates), 2)
+        self.assertEqual(len(dlg._all_clips), 3)
 
 
 if __name__ == "__main__":

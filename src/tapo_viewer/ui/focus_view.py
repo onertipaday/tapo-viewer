@@ -33,6 +33,7 @@ class FocusView(Gtk.Box):
         *,
         on_back: Callable[[], None] | None = None,
         on_snapshot: Callable[[], None] | None = None,
+        on_recordings: Callable[[], None] | None = None,
         on_toggle_mute: Callable[[], None] | None = None,
         on_toggle_fullscreen: Callable[[], None] | None = None,
         on_ptz_move: Callable[[float, float], None] | None = None,
@@ -50,6 +51,7 @@ class FocusView(Gtk.Box):
 
         self._on_back = on_back
         self._on_snapshot = on_snapshot
+        self._on_recordings = on_recordings
         self._on_toggle_mute = on_toggle_mute
         self._on_toggle_fullscreen = on_toggle_fullscreen
         self._on_ptz_move = on_ptz_move
@@ -219,6 +221,17 @@ class FocusView(Gtk.Box):
         self._snapshot_btn.set_tooltip_text("Save PNG snapshot to ~/Pictures/Tapo (S)")
         self._snapshot_btn.connect("clicked", lambda _b: self._on_snapshot and self._on_snapshot())
         self._hud_bar.append(self._snapshot_btn)
+
+        # SD-Card Recordings button
+        self._recordings_btn = Gtk.Button()
+        rec_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        rec_box.append(Gtk.Image.new_from_icon_name("document-open-recent-symbolic"))
+        rec_box.append(Gtk.Label(label="Recordings"))
+        self._recordings_btn.set_child(rec_box)
+        self._recordings_btn.add_css_class("glass-button")
+        self._recordings_btn.set_tooltip_text("Browse & download SD-card recordings (H)")
+        self._recordings_btn.connect("clicked", lambda _b: self._on_recordings and self._on_recordings())
+        self._hud_bar.append(self._recordings_btn)
 
         # Mute toggle
         self._mute_btn = Gtk.Button.new_from_icon_name("audio-volume-muted-symbolic")

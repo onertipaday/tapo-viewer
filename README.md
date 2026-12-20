@@ -84,6 +84,7 @@ The probe reads secrets interactively or from GNOME Keyring, redacts all credent
 - `Esc`: Return from Focus view to 2-up dashboard
 - `Arrow keys` / `WASD`: Pan & tilt C210 in Focus view
 - `S`: Save snapshot PNG to `~/Pictures/Tapo`
+- `H`: Open SD-Card Recordings timeline & MP4 downloader (`~/Videos/Tapo`)
 - `M`: Mute / unmute audio (muted by default)
 - `F`: Toggle fullscreen
 - `Ctrl+G`: Toggle compact Glance mode
@@ -111,8 +112,11 @@ PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
 - **Phase 2 (Remote Access Outside Home — Hybrid Home LAN + Tapo Cloud Relay) — Complete:**
   - Added pure-stdlib Tapo Cloud CIPC Relay client + loopback-only MPEG-TS bridge (`127.0.0.1` → GStreamer `tcpclientsrc ! decodebin3`, zero FFmpeg/WebKit bloat, protocol adapted from MIT-licensed `filirnd/topo`), storing cloud session tokens exclusively in GNOME Keyring (with MFA dialog support).
   - Verified live over Tapo Cloud Relay on **both** cameras with zero extra home hardware: **C210** (`VGA` & `HD` via `nvh264dec`, plus remote privacy shutter, PTZ, and presets) and **C460 KIT** (`VGA` via `nvh264dec` & **4K UHD `3840x2160` `HD` via `nvh265dec`** with identical battery-safe countdown & teardown guardrails).
-  - Added `Auto` / `Home LAN` / `Cloud Relay` hybrid routing, clickable header transport switcher, `--mode` CLI flag, and Remote Access controls in Preferences.
-  - Full test suite passing (`81/81`).
+  - Added `Auto` / `Home LAN` / `Cloud Relay` hybrid routing with live Inside/Outside Wi-Fi & `Gio.NetworkMonitor` switching, clickable header transport switcher, `--mode` CLI flag, and Remote Access controls in Preferences.
+- **Phase 3 (C460 Hybrid 4K UHD + Real Battery Telemetry & SD-Card Recordings) — Complete:**
+  - `C460HybridAdapter`: keeps fast local LAN `go2rtc` (`720p Sub`) at home, automatically wakes deep-sleeping C460 via Tapo Cloud Relay when unreachable on LAN, upgrades to **4K UHD (`3840×2160` H.265 `nvh265dec`)** on demand even while at home, and reads real **battery % & solar charging** strictly during active wakes.
+  - Native Libadwaita **SD-Card Recordings Timeline & MP4 Downloader** (`H` shortcut, Focus View button, or camera card button): browse last 14 days of SD recordings on both C210 & C460 (inside or outside home), filter Motion Events, play clips, or save lossless MP4s to `~/Videos/Tapo/`.
+  - Full test suite passing (`85/85`).
 
 ---
 
@@ -120,4 +124,4 @@ PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
 
 - **Optional Tailscale VPN subnet router:** Add an always-on home node for private LAN-only remote access independent of Tapo Cloud endpoints.
 - **Flatpak packaging:** Explore sandboxed Flatpak distribution matching GNOME portals & Secret portal.
-- **Optional local SD-card clip browser:** On-demand timeline browsing for C210 and bounded-session playback for C460.
+- **Home/Away Auto-Privacy Shutter & Local GPU Smart Alerts:** Optional automatic C210 shutter control on home/away or screen-lock, plus local ONNX person/package alerts on NVIDIA GPU.
