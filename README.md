@@ -5,6 +5,8 @@ Fast, native **GTK4 + Libadwaita + GStreamer** desktop live viewer designed for 
 - **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local PTZ, presets, and privacy shutter control — **no mandatory `go2rtc` sidecar**.
 - **Tapo C460 KIT (Outdoor, battery + solar):** Strictly **on-demand Click-to-Wake** (never auto-wakes on launch, never polled in background). Shows a memory-only timestamped last frame while sleeping, an always-visible `[● LIVE countdown | +2m | End Live View]` safety bar while live, automatic teardown on timer expiry / window close / laptop suspend (`org.freedesktop.login1` `PrepareForSleep`), and an isolated ephemeral adapter (`go2rtc` / `pytapo`) with `0600` runtime config and orphan-proof `PR_SET_PDEATHSIG` process-group cleanup.
 
+> **User Manual (EN / IT):** See [`docs/Tapo_Viewer_Manual_EN_IT.pdf`](./docs/Tapo_Viewer_Manual_EN_IT.pdf) (compiled from [`docs/manual_en_it.typ`](./docs/manual_en_it.typ)).
+>
 > **Dropbox hygiene:** Never create virtual environments, logs, snapshots, runtime configs, or credentials inside a Dropbox-synced checkout. All runtime artifacts live under XDG directories outside Dropbox (`~/.config/tapo-viewer`, `$XDG_RUNTIME_DIR/tapo-viewer`, `~/.local/share/tapo-viewer`, `~/Pictures/Tapo`), and all passwords are stored exclusively in **GNOME Keyring** (`libsecret`).
 
 ---
