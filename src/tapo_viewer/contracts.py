@@ -21,6 +21,14 @@ class StreamQuality(StrEnum):
     MAIN = "main"
 
 
+class ConnectionMode(StrEnum):
+    """Transport selection policy for home LAN vs. remote Tapo Cloud Relay."""
+
+    AUTO = "auto"
+    LAN = "lan"
+    CLOUD = "cloud"
+
+
 class CameraState(StrEnum):
     """Lifecycle states for a camera stream or battery session."""
 
@@ -147,6 +155,7 @@ __all__ = [
     "CameraConfig",
     "CameraKind",
     "CameraState",
+    "ConnectionMode",
     "ControlAdapter",
     "PlaybackMetrics",
     "SessionSnapshot",

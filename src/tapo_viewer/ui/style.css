@@ -32,6 +32,26 @@
   border: 1px solid rgba(46, 194, 126, 0.35);
 }
 
+.mode-pill-cloud {
+  background-color: rgba(53, 132, 228, 0.22);
+  color: #78aeed;
+  border: 1px solid rgba(98, 160, 234, 0.45);
+}
+
+menubutton.mode-pill-btn {
+  padding: 0;
+  margin: 0;
+}
+
+menubutton.mode-pill-btn > button {
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
 /* Camera cards */
 .camera-card {
   border-radius: 16px;

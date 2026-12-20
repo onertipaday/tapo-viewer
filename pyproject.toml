@@ -54,6 +54,7 @@ packages = [
 
 [tool.setuptools.package-data]
 "tapo_viewer.ui" = ["*.css"]
+"tapo_viewer.adapters" = ["certs/*.pem"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

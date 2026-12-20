@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import socket
 import threading
+from pathlib import Path
 from typing import Callable
 
 import gi
@@ -17,6 +18,7 @@ from gi.repository import Adw, GLib, Gtk
 from tapo_viewer.adapters.c210_rtsp import build_rtsp_uri
 from tapo_viewer.adapters.c460_go2rtc import build_go2rtc_tapo_source
 from tapo_viewer.adapters.discovery import discover_onvif_cameras
+from tapo_viewer.adapters.tapo_cloud import TapoCloudClient, TapoCloudMfaRequiredError
 from tapo_viewer.contracts import CameraConfig, CameraKind
 from tapo_viewer.platform.config import AppConfig, default_cameras
 from tapo_viewer.platform.keyring import (
@@ -43,6 +45,12 @@ C460_ADAPTER_CHOICES: list[tuple[str, str]] = [
 C460_SUBTYPE_CHOICES: list[tuple[int, str]] = [
     (1, "720p Sub-stream (subtype=1 · Recommended)"),
     (0, "4K Main stream (subtype=0)"),
+]
+
+CONNECTION_MODE_CHOICES: list[tuple[str, str]] = [
+    ("auto", "Auto (Home LAN at home, Cloud Relay away)"),
+    ("lan", "Home LAN Only (Direct RTSP + go2rtc)"),
+    ("cloud", "Tapo Cloud Relay (Remote / Anywhere)"),
 ]
 
 MOCK_SCENARIO_CHOICES: list[tuple[str, str]] = [
@@ -325,6 +333,66 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
 
         page.add(ui_group)
 
+        remote_group = Adw.PreferencesGroup(
+            title="Remote Access (Tapo Cloud Relay)",
+            description=(
+                "View and control both cameras from outside your home without a VPN or port "
+                "forwarding. Session tokens are stored exclusively in GNOME Keyring."
+            ),
+        )
+
+        self._conn_mode_row = Adw.ComboRow(
+            title="Connection Mode",
+            subtitle="Auto checks Home LAN first and falls back to Tapo Cloud Relay when away",
+        )
+        self._conn_mode_row.set_model(
+            _make_string_list([lbl for _, lbl in CONNECTION_MODE_CHOICES])
+        )
+        conn_idx = next(
+            (
+                i
+                for i, (val, _) in enumerate(CONNECTION_MODE_CHOICES)
+                if val == (self._config.connection_mode or "auto")
+            ),
+            0,
+        )
+        self._conn_mode_row.set_selected(conn_idx)
+        remote_group.add(self._conn_mode_row)
+
+        default_email = self._config.cloud_email or (
+            self._c460.username if "@" in self._c460.username else ""
+        )
+        self._cloud_email_row = Adw.EntryRow(title="Tapo Cloud Account Email")
+        self._cloud_email_row.set_text(default_email)
+        remote_group.add(self._cloud_email_row)
+
+        cloud_test_row = Adw.ActionRow(
+            title="Tapo Cloud Session",
+            subtitle="Uses your Tapo Cloud password already saved in GNOME Keyring",
+        )
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_box.set_valign(Gtk.Align.CENTER)
+        self._cloud_test_btn = Gtk.Button(label="Test Cloud Login")
+        self._cloud_test_btn.add_css_class("suggested-action")
+        self._cloud_test_btn.connect("clicked", self._on_test_cloud_login)
+        btn_box.append(self._cloud_test_btn)
+
+        self._cloud_clear_btn = Gtk.Button(label="Clear Session")
+        self._cloud_clear_btn.connect("clicked", self._on_clear_cloud_session)
+        btn_box.append(self._cloud_clear_btn)
+        cloud_test_row.add_suffix(btn_box)
+        remote_group.add(cloud_test_row)
+
+        self._cloud_diag_label = Gtk.Label(
+            label="Ready to verify Tapo Cloud Relay login.",
+            xalign=0.0,
+        )
+        self._cloud_diag_label.add_css_class("diag-output")
+        self._cloud_diag_label.set_wrap(True)
+        self._cloud_diag_label.set_selectable(True)
+        remote_group.add(self._cloud_diag_label)
+        page.add(remote_group)
+
         sim_group = Adw.PreferencesGroup(
             title="Mock Simulator",
             description="Test both cameras and C460 battery/failure scenarios locally without hardware.",
@@ -405,6 +473,12 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             min(scen_idx, len(MOCK_SCENARIO_CHOICES) - 1)
         ][0]
 
+        conn_idx = int(self._conn_mode_row.get_selected())
+        connection_mode = CONNECTION_MODE_CHOICES[
+            min(conn_idx, len(CONNECTION_MODE_CHOICES) - 1)
+        ][0]
+        cloud_email = self._cloud_email_row.get_text().strip()
+
         updated_c210 = CameraConfig(
             camera_id=self._c210.camera_id,
             name=self._c210_name_row.get_text().strip() or "Tapo C210 · Indoor",
@@ -440,6 +514,8 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             default_c460_seconds=timeout_secs,
             mock_mode=bool(self._mock_mode_row.get_active()),
             mock_scenario=mock_scenario,
+            connection_mode=connection_mode,
+            cloud_email=cloud_email,
         )
 
     def apply_changes(self, *, close_after: bool = False) -> AppConfig:
@@ -625,6 +701,10 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
 
             if adapter_name == "go2rtc":
                 go2rtc_bin = shutil.which("go2rtc")
+                if not go2rtc_bin:
+                    local_bin = Path.home() / ".local" / "bin" / "go2rtc"
+                    if local_bin.is_file():
+                        go2rtc_bin = str(local_bin)
                 steps.append(
                     f"4. go2rtc binary: {go2rtc_bin} ✓"
                     if go2rtc_bin
@@ -641,3 +721,55 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             steps.append("5. Battery safety: camera was NOT woken during this readiness check.")
 
         self._c460_diag_label.set_label(redact_secrets("\n".join(steps), [pw]))
+
+    def _on_clear_cloud_session(self, _btn: Gtk.Button) -> None:
+        email = self._cloud_email_row.get_text().strip()
+        client = TapoCloudClient(
+            email=email,
+            credential_store=self._cred_store,
+            password_camera_id=self._c460.camera_id,
+        )
+        client.clear_session()
+        self._cloud_diag_label.set_label("Cleared cached Tapo Cloud session token from GNOME Keyring.")
+
+    def _on_test_cloud_login(self, _btn: Gtk.Button) -> None:
+        email = self._cloud_email_row.get_text().strip() or self._c460_user_row.get_text().strip()
+        typed_pw = self._c460_pass_row.get_text()
+        if not email:
+            self._cloud_diag_label.set_label("Enter your Tapo Cloud account email first.")
+            return
+
+        self._cloud_test_btn.set_sensitive(False)
+        self._cloud_diag_label.set_label("Connecting to Tapo Cloud…")
+
+        def _worker() -> None:
+            client = TapoCloudClient(
+                email=email,
+                password=typed_pw if typed_pw else None,
+                credential_store=self._cred_store,
+                password_camera_id=self._c460.camera_id,
+            )
+            try:
+                cams = client.list_cameras(force_refresh=True)
+                summary = ", ".join(
+                    f"{c.get('deviceModel', '?')} ({c.get('alias') or c.get('deviceName') or 'camera'})"
+                    for c in cams
+                )
+                msg = (
+                    f"Tapo Cloud OK ✓ — found {len(cams)} camera(s): {summary}"
+                    if cams
+                    else "Tapo Cloud login OK ✓ — no IP cameras found on this account."
+                )
+            except TapoCloudMfaRequiredError:
+                msg = "Tapo Cloud requires MFA verification — switch to Cloud Relay in main window to complete MFA."
+            except Exception as exc:
+                msg = redact_secrets(f"Tapo Cloud login failed: {exc}", [typed_pw])
+
+            def _done() -> bool:
+                self._cloud_test_btn.set_sensitive(True)
+                self._cloud_diag_label.set_label(msg)
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True, name="test-tapo-cloud").start()

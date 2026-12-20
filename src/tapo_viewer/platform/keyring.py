@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 ACCOUNT_C210_CAMERA = "c210_camera_account"
 ACCOUNT_C460_CLOUD = "c460_tapo_cloud"
+ACCOUNT_TAPO_CLOUD_SESSION = "tapo_cloud_session"
 
 _SCHEMA_NAME = "io.github.onertipaday.TapoViewer.Credential"
 _URL_CRED_RE = re.compile(

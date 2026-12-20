@@ -20,6 +20,7 @@ PYTHONPATH=src /usr/bin/python3 -m tapo_viewer.ui.app --mock
 Useful launch flags:
 - `--mock`: Deterministic synthetic Tapo C210 + Tapo C460 battery/solar simulator.
 - `--compact`: Start in compact "Glance" window mode (`680×420`, toggle anytime with `Ctrl+G`).
+- `--mode <auto|lan|cloud>`: Transport selection — `auto` (default: Home LAN when at home, automatic Tapo Cloud Relay when away), `lan` (local only), or `cloud` (force Tapo Cloud Relay).
 - `--scenario <normal|delayed_wake|auth_failure|zero_byte|stall>`: Test C460 edge cases visually.
 
 ---
@@ -100,22 +101,23 @@ PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
 
 ---
 
-## Project Status (2026-12-19)
+## Project Status (2026-12-20)
 
 - **Phase 0 (Home-LAN Hardware Verification) — Complete:**
   - **Tapo C210 (HW 1.0, FW 1.5.2):** Direct GStreamer RTSP (`stream2` sub & `stream1` 3MP HD, ~342 ms TTFF, hardware `nvh264dec`), PTZ presets, and physical privacy shutter verified on home LAN.
   - **Tapo C460 KIT (HW 1.0, FW 1.2.2):** On-demand wake (~4.8s cold wake to first frame via ephemeral `go2rtc` v1.11.0 + `nvh264dec`), `subtype=1` verified (confirmed `subtype=0` stalls on FW 1.2.2), clean ~5 ms teardown, `0600` runtime config unlink, and `PR_SET_PDEATHSIG` `SIGKILL` orphan cleanup verified.
 - **Phase 1 (Native Fedora GNOME Desktop App v0.1.0) — Complete:**
   - Out-of-Dropbox venv (`~/.local/share/tapo-viewer/venv`), GNOME Keyring (`io.github.onertipaday.TapoViewer.Credential`), `~/.config/tapo-viewer/config.toml`, and GNOME desktop launcher installed and live-tested.
-  - Full test suite passing (`71/71`).
-- **Next Phase (v2.1 — Remote Access Outside Home LAN):**
-  - Make Tapo C210 & C460 accessible securely from outside the home network (no port forwarding, no third-party cloud video relay).
-  - Planned design decisions for next session: choose home-LAN VPN entry point (e.g., always-on Tailscale subnet router vs. router-level WireGuard/VPN), handle Tailscale + NordVPN coexistence on Fedora, verify LAN vs. remote endpoint/profile switching, and confirm remote C460 battery-safe wake & teardown behavior.
+- **Phase 2 (Remote Access Outside Home — Hybrid Home LAN + Tapo Cloud Relay) — Complete:**
+  - Added pure-stdlib Tapo Cloud CIPC Relay client + loopback-only MPEG-TS bridge (`127.0.0.1` → GStreamer `tcpclientsrc ! decodebin3`, zero FFmpeg/WebKit bloat, protocol adapted from MIT-licensed `filirnd/topo`), storing cloud session tokens exclusively in GNOME Keyring (with MFA dialog support).
+  - Verified live over Tapo Cloud Relay on **both** cameras with zero extra home hardware: **C210** (`VGA` & `HD` via `nvh264dec`, plus remote privacy shutter, PTZ, and presets) and **C460 KIT** (`VGA` via `nvh264dec` & **4K UHD `3840x2160` `HD` via `nvh265dec`** with identical battery-safe countdown & teardown guardrails).
+  - Added `Auto` / `Home LAN` / `Cloud Relay` hybrid routing, clickable header transport switcher, `--mode` CLI flag, and Remote Access controls in Preferences.
+  - Full test suite passing (`81/81`).
 
 ---
 
 ## v2 Roadmap
 
-- **Remote access from outside home (Next):** Access the home LAN C210 RTSP & on-demand C460 adapter securely over Tailscale / WireGuard while away without exposing any ports or relying on third-party cloud relays.
-- **Flatpak packaging / `filirnd/topo` synergy:** Explore sandboxed Flatpak distribution (matching GNOME portals & Secret portal) and cross-check upstream battery-camera protocol improvements alongside `filirnd/topo` and `go2rtc` / `pytapo`.
+- **Optional Tailscale VPN subnet router:** Add an always-on home node for private LAN-only remote access independent of Tapo Cloud endpoints.
+- **Flatpak packaging:** Explore sandboxed Flatpak distribution matching GNOME portals & Secret portal.
 - **Optional local SD-card clip browser:** On-demand timeline browsing for C210 and bounded-session playback for C460.

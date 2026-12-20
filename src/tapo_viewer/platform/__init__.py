@@ -4,6 +4,7 @@ from tapo_viewer.platform.config import AppConfig, default_cameras, load_config,
 from tapo_viewer.platform.keyring import (
     ACCOUNT_C210_CAMERA,
     ACCOUNT_C460_CLOUD,
+    ACCOUNT_TAPO_CLOUD_SESSION,
     CredentialStore,
     CredentialStoreBase,
     KeyringError,
@@ -27,6 +28,7 @@ from tapo_viewer.platform.suspend import SuspendMonitor
 __all__ = [
     "ACCOUNT_C210_CAMERA",
     "ACCOUNT_C460_CLOUD",
+    "ACCOUNT_TAPO_CLOUD_SESSION",
     "APP_ID",
     "APP_SLUG",
     "AppConfig",

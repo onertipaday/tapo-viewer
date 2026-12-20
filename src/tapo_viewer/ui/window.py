@@ -24,10 +24,17 @@ from tapo_viewer.adapters.c210_rtsp import C210ControlAdapter, C210RtspAdapter
 from tapo_viewer.adapters.c460_go2rtc import C460Go2RtcAdapter
 from tapo_viewer.adapters.c460_pytapo import C460PyTapoAdapter
 from tapo_viewer.adapters.c460_session import C460SessionGuard
+from tapo_viewer.adapters.tapo_cloud import (
+    TapoCloudClient,
+    TapoCloudControlAdapter,
+    TapoCloudMfaRequiredError,
+    TapoCloudStreamAdapter,
+)
 from tapo_viewer.contracts import (
     CameraConfig,
     CameraKind,
     CameraState,
+    ConnectionMode,
     ControlAdapter,
     PlaybackMetrics,
     SessionSnapshot,
@@ -182,11 +189,13 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         credential_store: CredentialStoreBase | None = None,
         mock_mode: bool | None = None,
         compact_mode: bool | None = None,
+        connection_mode: str | None = None,
         mock_scenario: str | None = None,
         mock_wake_delay_s: float = 1.2,
         force_headless: bool = False,
         persist_config: bool = True,
         auto_start_c210: bool = True,
+        lan_probe_timeout_s: float = 1.0,
     ) -> None:
         super().__init__(application=application)
         load_app_css()
@@ -195,7 +204,10 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._persist_config = persist_config
         self._force_headless = force_headless
         self._mock_wake_delay_s = mock_wake_delay_s
+        self._lan_probe_timeout_s = max(0.2, float(lan_probe_timeout_s))
         self._shutting_down = False
+        self._cloud_client: TapoCloudClient | None = None
+        self._mfa_dialog_open = False
 
         # Credential store: real GNOME Keyring if available, else safe in-memory fallback
         if credential_store is not None:
@@ -212,15 +224,26 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._c460_config = c460_cfg
 
         self._first_run_auto_mock = False
+        raw_conn = (connection_mode or self._config.connection_mode or "auto").strip().lower()
+        self._connection_mode: str = (
+            raw_conn if raw_conn in ("auto", "lan", "cloud") else "auto"
+        )
         if mock_mode is not None:
             self._mock_mode = bool(mock_mode)
         elif self._config.mock_mode:
             self._mock_mode = True
-        elif not c210_cfg.host and not c460_cfg.host:
+        elif not c210_cfg.host and not c460_cfg.host and self._connection_mode != "cloud":
             self._mock_mode = True
             self._first_run_auto_mock = True
         else:
             self._mock_mode = False
+
+        if self._mock_mode:
+            self._active_transport = "mock"
+        elif self._connection_mode == "cloud":
+            self._active_transport = "cloud"
+        else:
+            self._active_transport = "lan"
 
         scenario_str = mock_scenario or self._config.mock_scenario or "normal"
         try:
@@ -361,6 +384,14 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         return self._mock_mode
 
     @property
+    def connection_mode(self) -> str:
+        return self._connection_mode
+
+    @property
+    def active_transport(self) -> str:
+        return self._active_transport
+
+    @property
     def compact_mode(self) -> bool:
         return self._compact_mode
 
@@ -400,7 +431,30 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
         self._mode_badge = Gtk.Label()
         self._mode_badge.add_css_class("mode-pill")
-        title_box.append(self._mode_badge)
+
+        self._mode_popover = Gtk.Popover()
+        mode_menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        mode_menu_box.set_margin_top(6)
+        mode_menu_box.set_margin_bottom(6)
+        mode_menu_box.set_margin_start(6)
+        mode_menu_box.set_margin_end(6)
+        for mode_val, mode_label in (
+            (ConnectionMode.AUTO.value, "Auto (Home LAN → Cloud)"),
+            (ConnectionMode.LAN.value, "Home LAN Only"),
+            (ConnectionMode.CLOUD.value, "Tapo Cloud Relay (Remote)"),
+        ):
+            btn = Gtk.Button(label=mode_label)
+            btn.add_css_class("flat")
+            btn.connect("clicked", self._on_mode_menu_clicked, mode_val)
+            mode_menu_box.append(btn)
+        self._mode_popover.set_child(mode_menu_box)
+
+        self._mode_btn = Gtk.MenuButton()
+        self._mode_btn.add_css_class("mode-pill-btn")
+        self._mode_btn.set_child(self._mode_badge)
+        self._mode_btn.set_popover(self._mode_popover)
+        self._mode_btn.set_tooltip_text("Switch connection mode (Auto / Home LAN / Cloud Relay)")
+        title_box.append(self._mode_btn)
         self._update_mode_badge()
         self._header_bar.set_title_widget(title_box)
 
@@ -516,14 +570,79 @@ class TapoViewerWindow(Adw.ApplicationWindow):
     def _update_mode_badge(self) -> None:
         self._mode_badge.remove_css_class("mode-pill-mock")
         self._mode_badge.remove_css_class("mode-pill-lan")
+        self._mode_badge.remove_css_class("mode-pill-cloud")
         if self._mock_mode:
             scen = self._mock_scenario.value
             label = "Mock Mode" if scen == "normal" else f"Mock · {scen}"
             self._mode_badge.set_label(label)
             self._mode_badge.add_css_class("mode-pill-mock")
+            self._mode_btn.set_sensitive(False)
+        elif self._active_transport == "cloud":
+            label = "Cloud · Auto" if self._connection_mode == "auto" else "Cloud Relay"
+            self._mode_badge.set_label(label)
+            self._mode_badge.add_css_class("mode-pill-cloud")
+            self._mode_btn.set_sensitive(True)
         else:
-            self._mode_badge.set_label("LAN")
+            label = "Home LAN" if self._connection_mode == "auto" else "LAN Only"
+            self._mode_badge.set_label(label)
             self._mode_badge.add_css_class("mode-pill-lan")
+            self._mode_btn.set_sensitive(True)
+
+    def _on_mode_menu_clicked(self, _btn: Gtk.Button, mode: str) -> None:
+        self._mode_popover.popdown()
+        self.set_connection_mode(mode)
+
+    def _resolve_cloud_email(self) -> str:
+        if self._config.cloud_email and self._config.cloud_email.strip():
+            return self._config.cloud_email.strip()
+        for cam in (self._c460_config, self._c210_config):
+            if cam.username and "@" in cam.username:
+                return cam.username.strip()
+        return ""
+
+    def _get_cloud_client(self) -> TapoCloudClient:
+        email = self._resolve_cloud_email()
+        if self._cloud_client is None:
+            self._cloud_client = TapoCloudClient(
+                email=email,
+                credential_store=self._cred_store,
+                password_camera_id=self._c460_config.camera_id,
+            )
+        else:
+            self._cloud_client.email = email
+        return self._cloud_client
+
+    def set_connection_mode(self, mode: str) -> None:
+        """Switch connection transport mode (`auto`, `lan`, `cloud`) cleanly."""
+        normalized = mode.strip().lower()
+        if normalized not in ("auto", "lan", "cloud"):
+            return
+        if self._mock_mode:
+            return
+        self._connection_mode = normalized
+        self._config.connection_mode = normalized
+        if self._persist_config:
+            try:
+                save_config(self._config)
+            except Exception as exc:
+                logger.warning("Failed to save connection_mode: %s", exc)
+
+        if normalized == "cloud":
+            self._active_transport = "cloud"
+            self._rebuild_adapters_after_config_change(start_c210=True)
+            self._update_mode_badge()
+            self.show_toast("Switched to Tapo Cloud Relay (Remote)")
+        elif normalized == "lan":
+            self._active_transport = "lan"
+            self._rebuild_adapters_after_config_change(start_c210=True)
+            self._update_mode_badge()
+            self.show_toast("Switched to Home LAN")
+        else:
+            # Auto: probe LAN first, fall back to Cloud Relay if unreachable.
+            self._active_transport = "lan"
+            self._rebuild_adapters_after_config_change(start_c210=False)
+            self._update_mode_badge()
+            self._start_auto_transport_probe()
 
     def _apply_color_scheme(self) -> None:
         style_mgr = Adw.StyleManager.get_default()
@@ -549,33 +668,39 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                 wake_delay_s=self._mock_wake_delay_s,
             )
         else:
-            c210_stream = C210RtspAdapter(
-                self._c210_config,
-                credential_store=self._cred_store,
-                account_type=ACCOUNT_C210_CAMERA,
-            )
-            c210_ctrl = C210ControlAdapter(
-                self._c210_config,
-                credential_store=self._cred_store,
-                account_type=ACCOUNT_C210_CAMERA,
-            )
-            if self._c460_config.c460_adapter == "pytapo":
-                c460_stream = C460PyTapoAdapter(
-                    self._c460_config,
-                    credential_store=self._cred_store,
-                    account_type=ACCOUNT_C460_CLOUD,
-                )
-            elif self._c460_config.c460_adapter == "mock":
-                c460_stream = MockC460StreamAdapter(
-                    scenario=self._mock_scenario,
-                    wake_delay_s=self._mock_wake_delay_s,
-                )
+            if self._active_transport == "cloud":
+                cloud_client = self._get_cloud_client()
+                c210_stream = TapoCloudStreamAdapter(self._c210_config, cloud_client)
+                c210_ctrl = TapoCloudControlAdapter(self._c210_config, cloud_client)
+                c460_stream = TapoCloudStreamAdapter(self._c460_config, cloud_client)
             else:
-                c460_stream = C460Go2RtcAdapter(
-                    self._c460_config,
+                c210_stream = C210RtspAdapter(
+                    self._c210_config,
                     credential_store=self._cred_store,
-                    account_type=ACCOUNT_C460_CLOUD,
+                    account_type=ACCOUNT_C210_CAMERA,
                 )
+                c210_ctrl = C210ControlAdapter(
+                    self._c210_config,
+                    credential_store=self._cred_store,
+                    account_type=ACCOUNT_C210_CAMERA,
+                )
+                if self._c460_config.c460_adapter == "pytapo":
+                    c460_stream = C460PyTapoAdapter(
+                        self._c460_config,
+                        credential_store=self._cred_store,
+                        account_type=ACCOUNT_C460_CLOUD,
+                    )
+                elif self._c460_config.c460_adapter == "mock":
+                    c460_stream = MockC460StreamAdapter(
+                        scenario=self._mock_scenario,
+                        wake_delay_s=self._mock_wake_delay_s,
+                    )
+                else:
+                    c460_stream = C460Go2RtcAdapter(
+                        self._c460_config,
+                        credential_store=self._cred_store,
+                        account_type=ACCOUNT_C460_CLOUD,
+                    )
 
         self._c210_stream_adapter = c210_stream
         self._c210_control_adapter = c210_ctrl
@@ -595,8 +720,44 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
     def _start_c210_initial(self) -> bool:
         if not self._shutting_down:
-            self._open_c210_stream(StreamQuality.SUB)
+            if not self._mock_mode and self._connection_mode == "auto":
+                self._start_auto_transport_probe()
+            else:
+                self._open_c210_stream(StreamQuality.SUB)
         return GLib.SOURCE_REMOVE
+
+    def _start_auto_transport_probe(self) -> None:
+        """Fast LAN reachability probe: use Home LAN at home, Cloud Relay when away."""
+        self._c210_card.set_camera_state(CameraState.CONNECTING)
+
+        async def _probe() -> bool:
+            if not self._c210_config.host:
+                return False
+            lan_adapter = C210RtspAdapter(
+                self._c210_config,
+                credential_store=self._cred_store,
+                account_type=ACCOUNT_C210_CAMERA,
+            )
+            return await lan_adapter.probe_tcp_reachable(timeout_s=self._lan_probe_timeout_s)
+
+        def _on_probed(lan_ok: bool) -> None:
+            if self._shutting_down or self._mock_mode or self._connection_mode != "auto":
+                return
+            desired = "lan" if lan_ok else "cloud"
+            if desired != self._active_transport:
+                self._active_transport = desired
+                self._rebuild_adapters_after_config_change(start_c210=False)
+                self._update_mode_badge()
+                if desired == "cloud":
+                    self.show_toast("Home LAN unreachable — using Tapo Cloud Relay")
+            self._open_c210_stream(StreamQuality.SUB)
+
+        def _on_err(_exc: Exception) -> None:
+            if self._shutting_down:
+                return
+            self._open_c210_stream(StreamQuality.SUB)
+
+        self._async.submit(_probe(), on_done=_on_probed, on_error=_on_err)
 
     def _reconnect_c210(self) -> None:
         self._open_c210_stream(self._c210_quality)
@@ -619,6 +780,9 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
         def _on_err(exc: Exception) -> None:
             if self._shutting_down:
+                return
+            if isinstance(exc, TapoCloudMfaRequiredError):
+                self._prompt_cloud_mfa(exc, retry_callback=lambda: self._open_c210_stream(quality))
                 return
             msg = redact_secrets(str(exc))
             self._c210_card.set_camera_state(CameraState.ERROR, msg)
@@ -1038,6 +1202,8 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         prev_c210 = self._c210_config
         prev_c460 = self._c460_config
         prev_timeout = int(self._config.default_c460_seconds)
+        prev_conn_mode = self._connection_mode
+        prev_cloud_email = self._config.cloud_email
 
         self._config = updated
         if self._persist_config:
@@ -1066,11 +1232,30 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             or new_c210 != prev_c210
             or new_c460 != prev_c460
             or int(updated.default_c460_seconds) != prev_timeout
+            or (updated.connection_mode or "auto") != prev_conn_mode
+            or (updated.cloud_email or "") != (prev_cloud_email or "")
         )
 
         if needs_rebuild:
             self._mock_mode = updated.mock_mode
-            self._rebuild_adapters_after_config_change()
+            self._connection_mode = (
+                updated.connection_mode
+                if updated.connection_mode in ("auto", "lan", "cloud")
+                else "auto"
+            )
+            if self._mock_mode:
+                self._active_transport = "mock"
+                self._rebuild_adapters_after_config_change(start_c210=True)
+            elif self._connection_mode == "cloud":
+                self._active_transport = "cloud"
+                self._rebuild_adapters_after_config_change(start_c210=True)
+            elif self._connection_mode == "lan":
+                self._active_transport = "lan"
+                self._rebuild_adapters_after_config_change(start_c210=True)
+            else:
+                self._active_transport = "lan"
+                self._rebuild_adapters_after_config_change(start_c210=False)
+                self._start_auto_transport_probe()
         elif new_scen != prev_scenario:
             self._update_mode_badge()
             self.show_toast(f"Mock C460 scenario set to: {new_scen.value}")
@@ -1079,10 +1264,16 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._update_mode_badge()
         self.show_toast("Preferences saved")
 
-    def _rebuild_adapters_after_config_change(self) -> None:
+    def _rebuild_adapters_after_config_change(self, *, start_c210: bool = True) -> None:
         self._c460_guard.emergency_stop_sync(reason="config_reload")
         self._c210_player.stop()
         self._c460_player.stop()
+        c210_close = getattr(self._c210_stream_adapter, "close_sync", None)
+        if callable(c210_close):
+            try:
+                c210_close()
+            except Exception:
+                pass
         ctrl_shutdown = getattr(self._c210_control_adapter, "shutdown", None)
         if callable(ctrl_shutdown):
             try:
@@ -1102,7 +1293,79 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         )
         self._c210_presets_loaded = False
         self._build_adapters()
-        self._open_c210_stream(StreamQuality.SUB)
+        if start_c210:
+            self._open_c210_stream(StreamQuality.SUB)
+
+    def _prompt_cloud_mfa(
+        self,
+        exc: TapoCloudMfaRequiredError,
+        *,
+        retry_callback: Callable[[], None] | None = None,
+    ) -> None:
+        """Present a Libadwaita MFA dialog when Tapo Cloud challenges a new login."""
+        if self._mfa_dialog_open or self._shutting_down:
+            return
+        self._mfa_dialog_open = True
+        mfa_type = 2 if 2 in exc.supported_types else exc.supported_types[0]
+        client = self._get_cloud_client()
+
+        # Request the MFA code asynchronously right away
+        self._async.submit(
+            asyncio.to_thread(
+                client.request_mfa,
+                base_url=exc.base_url,
+                mfa_type=mfa_type,
+                email=exc.email,
+            )
+        )
+
+        dialog = Adw.AlertDialog(
+            heading="Tapo Cloud Verification Required",
+            body=(
+                "Enter the 6-digit verification code sent to your email "
+                if mfa_type == 2
+                else "Enter the verification code from your Tapo mobile app notification"
+            ),
+        )
+        code_entry = Gtk.Entry()
+        code_entry.set_placeholder_text("6-digit MFA code")
+        dialog.set_extra_child(code_entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("verify", "Verify")
+        dialog.set_response_appearance("verify", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("verify")
+
+        def _on_response(_dlg: Adw.AlertDialog, response: str) -> None:
+            self._mfa_dialog_open = False
+            if response != "verify":
+                return
+            code = code_entry.get_text().strip()
+            if not code:
+                return
+
+            def _on_verified(_tok: str) -> None:
+                self.show_toast("Tapo Cloud verified ✓")
+                if retry_callback is not None:
+                    retry_callback()
+
+            def _on_verify_err(err: Exception) -> None:
+                self.show_toast(f"MFA verification failed: {redact_secrets(str(err))}")
+
+            self._async.submit(
+                asyncio.to_thread(
+                    client.verify_mfa,
+                    base_url=exc.base_url,
+                    process_id=exc.process_id,
+                    code=code,
+                    mfa_type=mfa_type,
+                    email=exc.email,
+                ),
+                on_done=_on_verified,
+                on_error=_on_verify_err,
+            )
+
+        dialog.connect("response", _on_response)
+        dialog.present(self)
 
     def show_toast(self, message: str, *, timeout: int = 3) -> None:
         toast = Adw.Toast.new(message)
@@ -1228,6 +1491,13 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
         self._c210_player.dispose()
         self._c460_player.dispose()
+
+        c210_close = getattr(self._c210_stream_adapter, "close_sync", None)
+        if callable(c210_close):
+            try:
+                c210_close()
+            except Exception:
+                pass
 
         ctrl_shutdown = getattr(self._c210_control_adapter, "shutdown", None)
         if callable(ctrl_shutdown):

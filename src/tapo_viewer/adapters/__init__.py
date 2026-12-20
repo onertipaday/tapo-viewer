@@ -24,6 +24,15 @@ from tapo_viewer.adapters.discovery import (
     async_discover_onvif_cameras,
     discover_onvif_cameras,
 )
+from tapo_viewer.adapters.tapo_cloud import (
+    CloudRelayBridge,
+    TapoCloudClient,
+    TapoCloudControlAdapter,
+    TapoCloudError,
+    TapoCloudMfaRequiredError,
+    TapoCloudStreamAdapter,
+    create_cloud_ssl_context,
+)
 
 __all__ = [
     "C210ControlAdapter",
@@ -31,13 +40,20 @@ __all__ = [
     "C460Go2RtcAdapter",
     "C460PyTapoAdapter",
     "C460SessionGuard",
+    "CloudRelayBridge",
     "ControlUnavailableError",
     "DiscoveredCamera",
     "PyTapoUnavailableError",
+    "TapoCloudClient",
+    "TapoCloudControlAdapter",
+    "TapoCloudError",
+    "TapoCloudMfaRequiredError",
+    "TapoCloudStreamAdapter",
     "allocate_ephemeral_loopback_port",
     "async_discover_onvif_cameras",
     "build_go2rtc_tapo_source",
     "build_rtsp_uri",
+    "create_cloud_ssl_context",
     "discover_onvif_cameras",
     "render_go2rtc_config",
 ]

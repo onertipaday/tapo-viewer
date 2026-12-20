@@ -68,6 +68,8 @@ class AppConfig:
     default_c460_seconds: int = 120
     mock_mode: bool = False
     mock_scenario: str = "normal"
+    connection_mode: str = "auto"
+    cloud_email: str = ""
 
     def get_camera(self, camera_id: str) -> CameraConfig | None:
         """Return camera config matching ``camera_id``, if present."""
@@ -138,6 +140,8 @@ def _serialize_config(cfg: AppConfig) -> str:
         f"default_c460_seconds = {_toml_format_value(max(15, int(cfg.default_c460_seconds)))}",
         f"mock_mode = {_toml_format_value(bool(cfg.mock_mode))}",
         f"mock_scenario = {_toml_format_value(str(cfg.mock_scenario or 'normal'))}",
+        f"connection_mode = {_toml_format_value(str(cfg.connection_mode if cfg.connection_mode in ('auto', 'lan', 'cloud') else 'auto'))}",
+        f"cloud_email = {_toml_format_value(str(cfg.cloud_email or '').strip())}",
     ]
 
     for cam in cfg.cameras:
@@ -219,6 +223,10 @@ def load_config(path: Path | None = None) -> AppConfig:
     if not cameras:
         cameras = default_cameras()
 
+    raw_conn_mode = str(app_section.get("connection_mode", "auto") or "auto").strip().lower()
+    if raw_conn_mode not in ("auto", "lan", "cloud"):
+        raw_conn_mode = "auto"
+
     return AppConfig(
         cameras=cameras,
         dark_mode=bool(app_section.get("dark_mode", True)),
@@ -227,6 +235,8 @@ def load_config(path: Path | None = None) -> AppConfig:
         default_c460_seconds=max(15, int(app_section.get("default_c460_seconds", 120))),
         mock_mode=bool(app_section.get("mock_mode", False)),
         mock_scenario=str(app_section.get("mock_scenario", "normal") or "normal"),
+        connection_mode=raw_conn_mode,
+        cloud_email=str(app_section.get("cloud_email", "") or "").strip(),
     )
 
 

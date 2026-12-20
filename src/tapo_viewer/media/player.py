@@ -27,6 +27,7 @@ import shlex
 import threading
 import time
 from collections.abc import Callable
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Any
 
 import gi
@@ -681,6 +682,10 @@ class GstCameraPlayer:
                 pipeline, vsink, vqueue, init_decoder, init_codec = (
                     self._build_mock_pipeline(endpoint, generation)
                 )
+            elif endpoint.uri.startswith("tcp://"):
+                pipeline, vsink, vqueue, init_decoder, init_codec = (
+                    self._build_tcp_mpegts_pipeline(endpoint, generation)
+                )
             else:
                 pipeline, vsink, vqueue, init_decoder, init_codec = (
                     self._build_rtsp_pipeline(endpoint, generation)
@@ -826,6 +831,64 @@ class GstCameraPlayer:
         rtspsrc.connect("pad-added", self._on_rtspsrc_pad_added, decodebin, generation)
         decodebin.connect("pad-added", self._on_decodebin_pad_added, pipeline, generation)
 
+        return pipeline, vsink, video_queue, "", ""
+
+    def _build_tcp_mpegts_pipeline(
+        self, endpoint: StreamEndpoint, generation: int
+    ) -> tuple[Gst.Pipeline, Gst.Element, Gst.Element, str, str]:
+        """Build a loopback-only MPEG-TS pipeline for the Tapo Cloud Relay bridge."""
+        parsed = urlsplit(endpoint.uri)
+        host = parsed.hostname or ""
+        port = parsed.port or 0
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError(
+                f"Refusing non-loopback TCP stream host {host!r} for security"
+            )
+        if port <= 0 or port > 65535:
+            raise ValueError(f"Invalid loopback TCP stream port: {port}")
+
+        pipeline = Gst.Pipeline.new(f"tapo_cloud_ts_{generation}")
+        tcpsrc = Gst.ElementFactory.make("tcpclientsrc", "tcp_src")
+        decodebin = Gst.ElementFactory.make("decodebin3", "decoder_bin")
+        video_queue = Gst.ElementFactory.make("queue", "video_queue")
+        vsink = self._acquire_video_sink()
+
+        if not all((tcpsrc, decodebin, video_queue, vsink)):
+            raise RuntimeError(
+                "Required GStreamer TCP/MPEG-TS elements (tcpclientsrc/decodebin3/queue) unavailable"
+            )
+
+        tcpsrc.set_property("host", host)
+        tcpsrc.set_property("port", int(port))
+        tcpsrc.set_property("do-timestamp", True)
+
+        video_queue.set_property("max-size-buffers", 4)
+        video_queue.set_property("leaky", 2)
+
+        # Live relay MPEG-TS timestamps come directly from camera wall-clock PTS;
+        # disabling sink clock sync prevents startup stalls on PTS jumps.
+        try:
+            vsink.set_property("sync", False)
+        except Exception:
+            pass
+
+        pipeline.add(tcpsrc)
+        pipeline.add(decodebin)
+        pipeline.add(video_queue)
+        pipeline.add(vsink)
+
+        if not tcpsrc.link(decodebin):
+            raise RuntimeError("Failed to link tcpclientsrc to decodebin3")
+
+        if not video_queue.link(vsink):
+            conv = Gst.ElementFactory.make("videoconvert", "tcp_videoconvert")
+            if conv is None:
+                raise RuntimeError("Failed to link video queue to video sink")
+            pipeline.add(conv)
+            if not (video_queue.link(conv) and conv.link(vsink)):
+                raise RuntimeError("Failed to link video queue via videoconvert")
+
+        decodebin.connect("pad-added", self._on_decodebin_pad_added, pipeline, generation)
         return pipeline, vsink, video_queue, "", ""
 
     # ------------------------------------------------------------------

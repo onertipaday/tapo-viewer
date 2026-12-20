@@ -34,6 +34,7 @@ class TapoViewerApplication(Adw.Application):
         credential_store: CredentialStoreBase | None = None,
         mock_mode: bool | None = None,
         compact_mode: bool | None = None,
+        connection_mode: str | None = None,
         mock_scenario: str | None = None,
         mock_wake_delay_s: float = 1.2,
         force_headless: bool = False,
@@ -51,6 +52,7 @@ class TapoViewerApplication(Adw.Application):
         self._credential_store = credential_store
         self._mock_mode = mock_mode
         self._compact_mode = compact_mode
+        self._connection_mode = connection_mode
         self._mock_scenario = mock_scenario
         self._mock_wake_delay_s = mock_wake_delay_s
         self._force_headless = force_headless
@@ -73,6 +75,7 @@ class TapoViewerApplication(Adw.Application):
                 credential_store=self._credential_store,
                 mock_mode=self._mock_mode,
                 compact_mode=self._compact_mode,
+                connection_mode=self._connection_mode,
                 mock_scenario=self._mock_scenario,
                 mock_wake_delay_s=self._mock_wake_delay_s,
                 force_headless=self._force_headless,
@@ -106,6 +109,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=None,
         help="Start in compact 680x420 Glance window layout",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "lan", "cloud"),
+        default=None,
+        help="Connection transport: auto (LAN at home, Cloud away), lan, or cloud",
     )
     parser.add_argument(
         "--scenario",
@@ -146,6 +155,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = TapoViewerApplication(
         mock_mode=mock_flag,
         compact_mode=True if args.compact else None,
+        connection_mode=args.mode,
         mock_scenario=scenario,
     )
     # Pass empty argv to Gio.Application so custom argparse flags are not re-parsed by GTK
