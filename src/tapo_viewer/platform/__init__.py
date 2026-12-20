@@ -12,6 +12,12 @@ from tapo_viewer.platform.keyring import (
     default_account_type,
     redact_secrets,
 )
+from tapo_viewer.platform.network import (
+    NetworkChangeMonitor,
+    detect_transport,
+    get_active_network_connections,
+    get_current_wifi_ssid,
+)
 from tapo_viewer.platform.paths import (
     APP_ID,
     APP_SLUG,
@@ -37,6 +43,7 @@ __all__ = [
     "KeyringError",
     "ManagedSubprocess",
     "MemoryCredentialStore",
+    "NetworkChangeMonitor",
     "SuspendMonitor",
     "assert_not_in_dropbox",
     "config_dir",
@@ -44,6 +51,9 @@ __all__ = [
     "data_dir",
     "default_account_type",
     "default_cameras",
+    "detect_transport",
+    "get_active_network_connections",
+    "get_current_wifi_ssid",
     "load_config",
     "redact_secrets",
     "runtime_dir",

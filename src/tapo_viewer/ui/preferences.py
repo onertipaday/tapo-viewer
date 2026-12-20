@@ -21,6 +21,7 @@ from tapo_viewer.adapters.discovery import discover_onvif_cameras
 from tapo_viewer.adapters.tapo_cloud import TapoCloudClient, TapoCloudMfaRequiredError
 from tapo_viewer.contracts import CameraConfig, CameraKind
 from tapo_viewer.platform.config import AppConfig, default_cameras
+from tapo_viewer.platform.network import get_current_wifi_ssid
 from tapo_viewer.platform.keyring import (
     ACCOUNT_C210_CAMERA,
     ACCOUNT_C460_CLOUD,
@@ -366,6 +367,14 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
         self._cloud_email_row.set_text(default_email)
         remote_group.add(self._cloud_email_row)
 
+        self._home_wifi_row = Adw.EntryRow(title="Home Wi-Fi Name (Optional · Instant Auto-Detect)")
+        self._home_wifi_row.set_text(self._config.home_wifi_ssid or "")
+        use_wifi_btn = Gtk.Button(label="Use Current")
+        use_wifi_btn.set_valign(Gtk.Align.CENTER)
+        use_wifi_btn.connect("clicked", self._on_use_current_wifi)
+        self._home_wifi_row.add_suffix(use_wifi_btn)
+        remote_group.add(self._home_wifi_row)
+
         cloud_test_row = Adw.ActionRow(
             title="Tapo Cloud Session",
             subtitle="Uses your Tapo Cloud password already saved in GNOME Keyring",
@@ -516,6 +525,7 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             mock_scenario=mock_scenario,
             connection_mode=connection_mode,
             cloud_email=cloud_email,
+            home_wifi_ssid=self._home_wifi_row.get_text().strip(),
         )
 
     def apply_changes(self, *, close_after: bool = False) -> AppConfig:
@@ -721,6 +731,14 @@ class TapoPreferencesDialog(Adw.PreferencesDialog):
             steps.append("5. Battery safety: camera was NOT woken during this readiness check.")
 
         self._c460_diag_label.set_label(redact_secrets("\n".join(steps), [pw]))
+
+    def _on_use_current_wifi(self, _btn: Gtk.Button) -> None:
+        ssid = get_current_wifi_ssid()
+        if ssid:
+            self._home_wifi_row.set_text(ssid)
+            self._cloud_diag_label.set_label(f"Home Wi-Fi set to: {ssid}")
+        else:
+            self._cloud_diag_label.set_label("No active Wi-Fi connection detected (Ethernet or offline).")
 
     def _on_clear_cloud_session(self, _btn: Gtk.Button) -> None:
         email = self._cloud_email_row.get_text().strip()

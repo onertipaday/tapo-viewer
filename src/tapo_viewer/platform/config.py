@@ -70,6 +70,7 @@ class AppConfig:
     mock_scenario: str = "normal"
     connection_mode: str = "auto"
     cloud_email: str = ""
+    home_wifi_ssid: str = ""
 
     def get_camera(self, camera_id: str) -> CameraConfig | None:
         """Return camera config matching ``camera_id``, if present."""
@@ -142,6 +143,7 @@ def _serialize_config(cfg: AppConfig) -> str:
         f"mock_scenario = {_toml_format_value(str(cfg.mock_scenario or 'normal'))}",
         f"connection_mode = {_toml_format_value(str(cfg.connection_mode if cfg.connection_mode in ('auto', 'lan', 'cloud') else 'auto'))}",
         f"cloud_email = {_toml_format_value(str(cfg.cloud_email or '').strip())}",
+        f"home_wifi_ssid = {_toml_format_value(str(cfg.home_wifi_ssid or '').strip())}",
     ]
 
     for cam in cfg.cameras:
@@ -237,6 +239,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         mock_scenario=str(app_section.get("mock_scenario", "normal") or "normal"),
         connection_mode=raw_conn_mode,
         cloud_email=str(app_section.get("cloud_email", "") or "").strip(),
+        home_wifi_ssid=str(app_section.get("home_wifi_ssid", "") or "").strip(),
     )
 
 

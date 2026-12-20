@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tapo_viewer.adapters.tapo_cloud import (
     TapoCloudClient,
@@ -20,6 +22,7 @@ from tapo_viewer.adapters.tapo_cloud import (
 from tapo_viewer.contracts import CameraConfig, CameraKind, CameraState, StreamEndpoint
 from tapo_viewer.media.player import GstCameraPlayer
 from tapo_viewer.platform.config import AppConfig, default_cameras, load_config, save_config
+from tapo_viewer.platform.network import detect_transport
 from tapo_viewer.platform.keyring import (
     ACCOUNT_C460_CLOUD,
     ACCOUNT_TAPO_CLOUD_SESSION,
@@ -114,11 +117,13 @@ class TestTapoCloudUnit(unittest.TestCase):
             cfg = AppConfig(
                 connection_mode="cloud",
                 cloud_email="owner@example.com",
+                home_wifi_ssid="MyHomeWiFi",
             )
             save_config(cfg, path=path)
             loaded = load_config(path=path)
             self.assertEqual(loaded.connection_mode, "cloud")
             self.assertEqual(loaded.cloud_email, "owner@example.com")
+            self.assertEqual(loaded.home_wifi_ssid, "MyHomeWiFi")
 
             # Invalid values sanitize cleanly back to 'auto'.
             raw = path.read_text(encoding="utf-8").replace('"cloud"', '"invalid_mode"')
@@ -201,6 +206,62 @@ class TestTapoCloudUnit(unittest.TestCase):
             self.assertEqual(win.c460_guard.state, CameraState.SLEEPING)
         finally:
             win.shutdown()
+
+    def test_detect_transport_inside_and_outside_wifi(self) -> None:
+        # 1. Away on a different Wi-Fi (no Ethernet) -> instant 'cloud' without TCP wait
+        with mock.patch(
+            "tapo_viewer.platform.network.get_active_network_connections",
+            return_value=(["CoffeeShop-5G"], False),
+        ):
+            transport, reason = asyncio.run(
+                detect_transport(
+                    c210_host="127.0.0.1",
+                    c210_port=1,
+                    home_wifi_ssid="HomeWiFi",
+                    timeout_s=0.2,
+                )
+            )
+        self.assertEqual(transport, "cloud")
+        self.assertEqual(reason, "wifi:CoffeeShop-5G")
+
+        # 2. On Home Wi-Fi with reachable local TCP listener -> 'lan'
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        try:
+            with mock.patch(
+                "tapo_viewer.platform.network.get_active_network_connections",
+                return_value=(["HomeWiFi"], False),
+            ):
+                transport, reason = asyncio.run(
+                    detect_transport(
+                        c210_host="127.0.0.1",
+                        c210_port=port,
+                        home_wifi_ssid="HomeWiFi",
+                        timeout_s=0.5,
+                    )
+                )
+            self.assertEqual(transport, "lan")
+            self.assertEqual(reason, "lan_reachable")
+        finally:
+            srv.close()
+
+        # 3. On Home Wi-Fi but LAN blocked (e.g. VPN without LAN discovery) -> 'cloud'
+        with mock.patch(
+            "tapo_viewer.platform.network.get_active_network_connections",
+            return_value=(["HomeWiFi"], False),
+        ):
+            transport, reason = asyncio.run(
+                detect_transport(
+                    c210_host="127.0.0.1",
+                    c210_port=port,  # closed above
+                    home_wifi_ssid="HomeWiFi",
+                    timeout_s=0.2,
+                )
+            )
+        self.assertEqual(transport, "cloud")
+        self.assertEqual(reason, "lan_unreachable")
 
 
 if __name__ == "__main__":

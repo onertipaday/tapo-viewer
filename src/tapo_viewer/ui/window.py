@@ -58,6 +58,7 @@ from tapo_viewer.platform.keyring import (
     MemoryCredentialStore,
     redact_secrets,
 )
+from tapo_viewer.platform.network import NetworkChangeMonitor, detect_transport
 from tapo_viewer.platform.paths import assert_not_in_dropbox, snapshots_dir
 from tapo_viewer.platform.suspend import SuspendMonitor
 from tapo_viewer.ui.camera_card import C210CameraCard, C460CameraCard
@@ -208,6 +209,8 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._shutting_down = False
         self._cloud_client: TapoCloudClient | None = None
         self._mfa_dialog_open = False
+        self._auto_probe_inflight = False
+        self._last_auto_fallback_ts = 0.0
 
         # Credential store: real GNOME Keyring if available, else safe in-memory fallback
         if credential_store is not None:
@@ -324,6 +327,9 @@ class TapoViewerWindow(Adw.ApplicationWindow):
 
         # Systemd-logind PrepareForSleep suspend monitor (tears down C460 & pipelines)
         self._suspend_monitor = SuspendMonitor(self._on_prepare_for_sleep)
+
+        # Live GLib NetworkMonitor watcher for automatic Inside/Outside switching
+        self._network_monitor = NetworkChangeMonitor(self._on_network_changed)
 
         # Clean teardown on window close
         self.connect("close-request", self._on_close_request)
@@ -578,12 +584,12 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             self._mode_badge.add_css_class("mode-pill-mock")
             self._mode_btn.set_sensitive(False)
         elif self._active_transport == "cloud":
-            label = "Cloud · Auto" if self._connection_mode == "auto" else "Cloud Relay"
+            label = "Outside · Cloud Relay" if self._connection_mode == "auto" else "Cloud Relay"
             self._mode_badge.set_label(label)
             self._mode_badge.add_css_class("mode-pill-cloud")
             self._mode_btn.set_sensitive(True)
         else:
-            label = "Home LAN" if self._connection_mode == "auto" else "LAN Only"
+            label = "Inside · Home LAN" if self._connection_mode == "auto" else "Home LAN"
             self._mode_badge.set_label(label)
             self._mode_badge.add_css_class("mode-pill-lan")
             self._mode_btn.set_sensitive(True)
@@ -726,38 +732,61 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                 self._open_c210_stream(StreamQuality.SUB)
         return GLib.SOURCE_REMOVE
 
-    def _start_auto_transport_probe(self) -> None:
-        """Fast LAN reachability probe: use Home LAN at home, Cloud Relay when away."""
-        self._c210_card.set_camera_state(CameraState.CONNECTING)
+    def _start_auto_transport_probe(self, *, start_c210_if_unchanged: bool = True) -> None:
+        """Detect Inside (Home LAN) vs Outside (Cloud Relay) and switch seamlessly."""
+        if self._auto_probe_inflight or self._shutting_down or self._mock_mode:
+            return
+        self._auto_probe_inflight = True
+        if start_c210_if_unchanged and not self._privacy_enabled:
+            self._c210_card.set_camera_state(CameraState.CONNECTING)
 
-        async def _probe() -> bool:
-            if not self._c210_config.host:
-                return False
-            lan_adapter = C210RtspAdapter(
-                self._c210_config,
-                credential_store=self._cred_store,
-                account_type=ACCOUNT_C210_CAMERA,
+        async def _probe() -> tuple[str, str]:
+            return await detect_transport(
+                c210_host=self._c210_config.host,
+                c210_port=self._c210_config.rtsp_port,
+                home_wifi_ssid=self._config.home_wifi_ssid,
+                timeout_s=self._lan_probe_timeout_s,
             )
-            return await lan_adapter.probe_tcp_reachable(timeout_s=self._lan_probe_timeout_s)
 
-        def _on_probed(lan_ok: bool) -> None:
+        def _on_probed(result: tuple[str, str]) -> None:
+            self._auto_probe_inflight = False
             if self._shutting_down or self._mock_mode or self._connection_mode != "auto":
                 return
-            desired = "lan" if lan_ok else "cloud"
+            desired, _reason = result
             if desired != self._active_transport:
                 self._active_transport = desired
                 self._rebuild_adapters_after_config_change(start_c210=False)
                 self._update_mode_badge()
                 if desired == "cloud":
-                    self.show_toast("Home LAN unreachable — using Tapo Cloud Relay")
-            self._open_c210_stream(StreamQuality.SUB)
+                    self.show_toast("Outside home — switched to Tapo Cloud Relay")
+                else:
+                    self.show_toast("Inside home — switched to Home LAN")
+                self._open_c210_stream(self._c210_quality)
+            elif start_c210_if_unchanged:
+                self._update_mode_badge()
+                self._open_c210_stream(self._c210_quality)
 
         def _on_err(_exc: Exception) -> None:
+            self._auto_probe_inflight = False
             if self._shutting_down:
                 return
-            self._open_c210_stream(StreamQuality.SUB)
+            if start_c210_if_unchanged:
+                self._open_c210_stream(self._c210_quality)
 
         self._async.submit(_probe(), on_done=_on_probed, on_error=_on_err)
+
+    def _on_network_changed(self, network_available: bool) -> None:
+        """Re-evaluate Inside/Outside transport when the workstation switches networks."""
+        if self._shutting_down or self._mock_mode or self._connection_mode != "auto":
+            return
+        if not network_available:
+            return
+        need_restart = self._c210_player.state in (
+            CameraState.ERROR,
+            CameraState.SLEEPING,
+            CameraState.RECONNECTING,
+        )
+        self._start_auto_transport_probe(start_c210_if_unchanged=need_restart)
 
     def _reconnect_c210(self) -> None:
         self._open_c210_stream(self._c210_quality)
@@ -810,6 +839,17 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             return
         safe_msg = redact_secrets(message)
         self._c210_card.set_camera_state(CameraState.ERROR, safe_msg)
+        # In Auto mode, if Home LAN fails mid-session (e.g., VPN enabled or left home),
+        # automatically re-probe and fail over to Tapo Cloud Relay.
+        if (
+            not self._mock_mode
+            and self._connection_mode == "auto"
+            and self._active_transport == "lan"
+            and (time.monotonic() - self._last_auto_fallback_ts) >= 15.0
+        ):
+            self._last_auto_fallback_ts = time.monotonic()
+            self._start_auto_transport_probe(start_c210_if_unchanged=False)
+            return
         self.show_toast(f"C210 stream error: {safe_msg}")
 
     # ------------------------------------------------------------------
@@ -1204,6 +1244,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         prev_timeout = int(self._config.default_c460_seconds)
         prev_conn_mode = self._connection_mode
         prev_cloud_email = self._config.cloud_email
+        prev_home_wifi = self._config.home_wifi_ssid
 
         self._config = updated
         if self._persist_config:
@@ -1234,6 +1275,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
             or int(updated.default_c460_seconds) != prev_timeout
             or (updated.connection_mode or "auto") != prev_conn_mode
             or (updated.cloud_email or "") != (prev_cloud_email or "")
+            or (updated.home_wifi_ssid or "") != (prev_home_wifi or "")
         )
 
         if needs_rebuild:
@@ -1456,12 +1498,22 @@ class TapoViewerWindow(Adw.ApplicationWindow):
     # ------------------------------------------------------------------
 
     def _on_prepare_for_sleep(self, going_to_sleep: bool) -> None:
-        """Handle systemd-logind PrepareForSleep (never wakes on resume!)."""
-        if not going_to_sleep:
+        """Handle systemd-logind PrepareForSleep (C460 NEVER wakes on resume!)."""
+        if going_to_sleep:
+            logger.info("PrepareForSleep(True) received — tearing down C460 and media pipelines")
+            self._c460_guard.on_prepare_for_sleep(True)
+            GLib.idle_add(self._stop_all_pipelines_for_suspend)
             return
-        logger.info("PrepareForSleep(True) received — tearing down C460 and media pipelines")
-        self._c460_guard.on_prepare_for_sleep(True)
-        GLib.idle_add(self._stop_all_pipelines_for_suspend)
+
+        # On resume: keep C460 strictly SLEEPING; in Auto mode, re-detect Inside/Outside
+        # after a short delay so Wi-Fi has time to associate at the new location.
+        if not self._shutting_down and not self._mock_mode and self._connection_mode == "auto":
+            def _resume_probe() -> bool:
+                if not self._shutting_down and not self._privacy_enabled:
+                    self._start_auto_transport_probe(start_c210_if_unchanged=True)
+                return GLib.SOURCE_REMOVE
+
+            GLib.timeout_add(2000, _resume_probe)
 
     def _stop_all_pipelines_for_suspend(self) -> bool:
         self._cache_c460_last_frame_in_memory()
@@ -1482,6 +1534,7 @@ class TapoViewerWindow(Adw.ApplicationWindow):
         self._stop_c460_ui_tick()
         self._focus_view.stop_hud_timer()
         self._suspend_monitor.stop()
+        self._network_monitor.stop()
 
         # Immediately tear down C460 session so battery camera is never left active
         try:
