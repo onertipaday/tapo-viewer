@@ -63,13 +63,18 @@ def _extract_telemetry_from_info(info: dict[str, Any], captured_at: float) -> Se
                     "solar_charging",
                     "power_charging",
                     "charge_status",
+                    "battery_charging",
                 }:
                     if isinstance(value, bool):
                         solar_charging = value
                     elif isinstance(value, (int, float)):
                         solar_charging = bool(value)
                     elif isinstance(value, str):
-                        solar_charging = value.lower() in {"1", "true", "on", "yes", "charging"}
+                        sval = value.strip().lower()
+                        if sval in {"0", "false", "off", "no", "normal", "not_charging", "discharging", "none"}:
+                            solar_charging = False
+                        elif sval in {"1", "true", "on", "yes", "charging", "solar", "solar_charging", "usb_charging", "fast_charging"} or "charg" in sval:
+                            solar_charging = True
                 if isinstance(value, (dict, list)):
                     _walk(value)
         elif isinstance(node, list):

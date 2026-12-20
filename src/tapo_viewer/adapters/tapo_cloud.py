@@ -162,13 +162,18 @@ def _extract_cloud_battery_telemetry(data: dict[str, Any]) -> SessionTelemetry |
                     "charging",
                     "solar_charging",
                     "charge_status",
+                    "battery_charging",
                 }:
                     if isinstance(val, bool):
                         solar_charging = val
                     elif isinstance(val, (int, float)):
                         solar_charging = bool(val)
                     elif isinstance(val, str):
-                        solar_charging = val.lower() in {"1", "true", "on", "yes", "charging"}
+                        sval = val.strip().lower()
+                        if sval in {"0", "false", "off", "no", "normal", "not_charging", "discharging", "none"}:
+                            solar_charging = False
+                        elif sval in {"1", "true", "on", "yes", "charging", "solar", "solar_charging", "usb_charging", "fast_charging"} or "charg" in sval:
+                            solar_charging = True
                 if isinstance(val, (dict, list)):
                     _walk(val)
         elif isinstance(node, list):
@@ -952,6 +957,24 @@ class TapoCloudClient:
         )
         self._check_service_response(responses, "gotoPreset")
 
+    def get_device_telemetry(self, device: dict[str, Any]) -> SessionTelemetry | None:
+        """Fetch active-session battery % and solar charging via ``getDeviceInfo``.
+
+        MUST ONLY be called while a C460 session is already active (never polled
+        while sleeping).
+        """
+        try:
+            responses = self.services_sync(
+                device,
+                [{"method": "getDeviceInfo", "params": {"device_info": {"name": ["basic_info"]}}}],
+                timeout_s=6.0,
+            )
+            first = self._check_service_response(responses, "getDeviceInfo")
+            return _extract_cloud_battery_telemetry(first)
+        except TapoCloudError:
+            logger.debug("Cloud telemetry read failed during active session", exc_info=True)
+            return None
+
 
 # ---------------------------------------------------------------------------
 # Ephemeral Loopback MPEG-TS Cloud Relay Bridge (127.0.0.1 only)
@@ -1318,13 +1341,18 @@ class TapoCloudStreamAdapter(StreamAdapter):
         self._last_telemetry: SessionTelemetry | None = None
         self._device: dict[str, Any] | None = None
 
-    def _open_blocking(self, quality: StreamQuality) -> tuple[CloudRelayBridge, dict[str, Any], str]:
+    def _open_blocking(
+        self, quality: StreamQuality
+    ) -> tuple[CloudRelayBridge, dict[str, Any], str, SessionTelemetry | None]:
         device = self._client.find_camera(self._config)
         resolution = "HD" if quality == StreamQuality.MAIN else "VGA"
         relay_params = self._client.request_relay(device, resolution=resolution)
         bridge = CloudRelayBridge(relay_params, self._client.verify_context)
         bridge.start()
-        return bridge, device, resolution
+        telemetry: SessionTelemetry | None = None
+        if self._config.kind == CameraKind.C460_BATTERY:
+            telemetry = self._client.get_device_telemetry(device)
+        return bridge, device, resolution, telemetry
 
     async def open_stream(self, quality: StreamQuality = StreamQuality.SUB) -> StreamEndpoint:
         if self._bridge is not None:
@@ -1336,7 +1364,9 @@ class TapoCloudStreamAdapter(StreamAdapter):
             else CameraState.CONNECTING
         )
         try:
-            bridge, device, resolution = await asyncio.to_thread(self._open_blocking, quality)
+            bridge, device, resolution, telemetry = await asyncio.to_thread(
+                self._open_blocking, quality
+            )
         except BaseException:
             self._state = CameraState.ERROR
             raise
@@ -1344,12 +1374,12 @@ class TapoCloudStreamAdapter(StreamAdapter):
         self._bridge = bridge
         self._device = device
         if self._config.kind == CameraKind.C460_BATTERY:
-            tel = _extract_cloud_battery_telemetry(device)
+            tel = telemetry or _extract_cloud_battery_telemetry(device)
             if tel is not None:
                 self._last_telemetry = tel
         self._state = CameraState.LIVE
 
-        qual_tag = "HD" if resolution == "HD" else "VGA"
+        qual_tag = "4K UHD" if (resolution == "HD" and self._config.kind == CameraKind.C460_BATTERY) else ("HD" if resolution == "HD" else "VGA")
         label = f"{self._config.name} · Cloud Relay ({qual_tag})"
         return StreamEndpoint(
             uri=bridge.uri,

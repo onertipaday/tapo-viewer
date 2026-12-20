@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tapo_viewer.adapters.c460_hybrid import C460HybridAdapter
 from tapo_viewer.adapters.tapo_cloud import (
     TapoCloudClient,
     TapoCloudControlAdapter,
@@ -19,7 +20,15 @@ from tapo_viewer.adapters.tapo_cloud import (
     _extract_cloud_battery_telemetry,
     create_cloud_ssl_context,
 )
-from tapo_viewer.contracts import CameraConfig, CameraKind, CameraState, StreamEndpoint
+from tapo_viewer.contracts import (
+    CameraConfig,
+    CameraKind,
+    CameraState,
+    SessionTelemetry,
+    StreamAdapter,
+    StreamEndpoint,
+    StreamQuality,
+)
 from tapo_viewer.media.player import GstCameraPlayer
 from tapo_viewer.platform.config import AppConfig, default_cameras, load_config, save_config
 from tapo_viewer.platform.network import detect_transport
@@ -100,6 +109,90 @@ class TestTapoCloudUnit(unittest.TestCase):
         self.assertEqual(tel.battery_percent, 87)
         self.assertIs(tel.solar_charging, True)
         self.assertIsNone(_extract_cloud_battery_telemetry({"deviceModel": "C210"}))
+
+        # C460 FW 1.2.2 getDeviceInfo payload shape
+        fw_tel = _extract_cloud_battery_telemetry(
+            {"basic_info": {"battery_percent": 65, "battery_charging": "NORMAL"}}
+        )
+        self.assertIsNotNone(fw_tel)
+        assert fw_tel is not None
+        self.assertEqual(fw_tel.battery_percent, 65)
+        self.assertIs(fw_tel.solar_charging, False)
+
+        solar_tel = _extract_cloud_battery_telemetry(
+            {"basic_info": {"battery_percent": 92, "battery_charging": "CHARGING"}}
+        )
+        self.assertIsNotNone(solar_tel)
+        assert solar_tel is not None
+        self.assertEqual(solar_tel.battery_percent, 92)
+        self.assertIs(solar_tel.solar_charging, True)
+
+    def test_c460_hybrid_adapter_routes_sub_lan_and_main_cloud_4k(self) -> None:
+        class _StubAdapter(StreamAdapter):
+            def __init__(self, tag: str, tel: SessionTelemetry | None = None) -> None:
+                self.tag = tag
+                self.tel = tel
+                self.opened: list[StreamQuality] = []
+                self.closed = 0
+                self._state = CameraState.SLEEPING
+
+            async def open_stream(self, quality: StreamQuality) -> StreamEndpoint:
+                self.opened.append(quality)
+                self._state = CameraState.LIVE
+                return StreamEndpoint(
+                    uri=f"rtsp://127.0.0.1:9000/{self.tag}_{quality.value}",
+                    quality=quality,
+                    label=f"{self.tag}:{quality.value}",
+                    redacted_uri=f"rtsp://127.0.0.1:9000/{self.tag}",
+                )
+
+            async def close_stream(self) -> None:
+                self.closed += 1
+                self._state = CameraState.SLEEPING
+
+            def get_state(self) -> CameraState:
+                return self._state
+
+            def get_last_telemetry(self) -> SessionTelemetry | None:
+                return self.tel
+
+        lan = _StubAdapter("lan")
+        cloud = _StubAdapter("cloud4k", SessionTelemetry(battery_percent=70, solar_charging=True))
+        hybrid = C460HybridAdapter(
+            lan_adapter=lan,
+            cloud_4k_adapter=cloud,
+            telemetry_fetcher=lambda: SessionTelemetry(battery_percent=65, solar_charging=False),
+        )
+        self.assertEqual(hybrid.get_state(), CameraState.SLEEPING)
+
+        async def _run() -> None:
+            ep_sub = await hybrid.open_stream(StreamQuality.SUB)
+            self.assertEqual(hybrid.active_backend, "lan")
+            self.assertIn("lan:sub", ep_sub.label)
+            self.assertEqual(lan.opened, [StreamQuality.SUB])
+            self.assertEqual(cloud.opened, [])
+            tel = hybrid.get_last_telemetry()
+            self.assertIsNotNone(tel)
+            assert tel is not None
+            self.assertEqual(tel.battery_percent, 65)
+
+            # Switch to MAIN -> closes LAN and opens Cloud 4K!
+            ep_main = await hybrid.open_stream(StreamQuality.MAIN)
+            self.assertEqual(hybrid.active_backend, "cloud_4k")
+            self.assertIn("cloud4k:main", ep_main.label)
+            self.assertEqual(lan.closed, 1)
+            self.assertEqual(cloud.opened, [StreamQuality.MAIN])
+            tel2 = hybrid.get_last_telemetry()
+            self.assertIsNotNone(tel2)
+            assert tel2 is not None
+            self.assertEqual(tel2.battery_percent, 70)
+            self.assertIs(tel2.solar_charging, True)
+
+            await hybrid.close_stream()
+            self.assertEqual(cloud.closed, 1)
+            self.assertEqual(hybrid.get_state(), CameraState.SLEEPING)
+
+        asyncio.run(_run())
 
     def test_cloud_stream_adapter_never_wakes_on_init(self) -> None:
         store = MemoryCredentialStore()

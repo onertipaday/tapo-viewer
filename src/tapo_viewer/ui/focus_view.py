@@ -554,8 +554,8 @@ class FocusView(Gtk.Box):
 
     def _sync_c460_quality_label(self) -> None:
         if self._c460_quality == StreamQuality.MAIN:
-            self._c460_quality_btn.set_label("4K Main")
-            self._quality_badge.set_label("4K Main")
+            self._c460_quality_btn.set_label("4K UHD")
+            self._quality_badge.set_label("4K UHD")
         else:
             self._c460_quality_btn.set_label("720p Sub")
             self._quality_badge.set_label("720p Sub")

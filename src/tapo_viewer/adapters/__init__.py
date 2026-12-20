@@ -14,6 +14,7 @@ from tapo_viewer.adapters.c460_go2rtc import (
     build_go2rtc_tapo_source,
     render_go2rtc_config,
 )
+from tapo_viewer.adapters.c460_hybrid import C460HybridAdapter
 from tapo_viewer.adapters.c460_pytapo import (
     C460PyTapoAdapter,
     PyTapoUnavailableError,
@@ -38,6 +39,7 @@ __all__ = [
     "C210ControlAdapter",
     "C210RtspAdapter",
     "C460Go2RtcAdapter",
+    "C460HybridAdapter",
     "C460PyTapoAdapter",
     "C460SessionGuard",
     "CloudRelayBridge",

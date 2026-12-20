@@ -22,6 +22,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from tapo_viewer.adapters.c210_rtsp import C210ControlAdapter, C210RtspAdapter
 from tapo_viewer.adapters.c460_go2rtc import C460Go2RtcAdapter
+from tapo_viewer.adapters.c460_hybrid import C460HybridAdapter
 from tapo_viewer.adapters.c460_pytapo import C460PyTapoAdapter
 from tapo_viewer.adapters.c460_session import C460SessionGuard
 from tapo_viewer.adapters.tapo_cloud import (
@@ -38,6 +39,7 @@ from tapo_viewer.contracts import (
     ControlAdapter,
     PlaybackMetrics,
     SessionSnapshot,
+    SessionTelemetry,
     StreamAdapter,
     StreamEndpoint,
     StreamQuality,
@@ -702,11 +704,31 @@ class TapoViewerWindow(Adw.ApplicationWindow):
                         wake_delay_s=self._mock_wake_delay_s,
                     )
                 else:
-                    c460_stream = C460Go2RtcAdapter(
+                    lan_c460 = C460Go2RtcAdapter(
                         self._c460_config,
                         credential_store=self._cred_store,
                         account_type=ACCOUNT_C460_CLOUD,
                     )
+                    cloud_email = self._resolve_cloud_email()
+                    if cloud_email:
+                        cloud_client = self._get_cloud_client()
+                        cloud_4k = TapoCloudStreamAdapter(self._c460_config, cloud_client)
+
+                        def _fetch_c460_telemetry() -> SessionTelemetry | None:
+                            try:
+                                dev = cloud_client.find_camera(self._c460_config)
+                                return cloud_client.get_device_telemetry(dev)
+                            except Exception:
+                                return None
+
+                        c460_stream = C460HybridAdapter(
+                            lan_adapter=lan_c460,
+                            cloud_4k_adapter=cloud_4k,
+                            lan_host=self._c460_config.host,
+                            telemetry_fetcher=_fetch_c460_telemetry,
+                        )
+                    else:
+                        c460_stream = lan_c460
 
         self._c210_stream_adapter = c210_stream
         self._c210_control_adapter = c210_ctrl
