@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tapo-viewer"
-version = "0.1.0"
-description = "Native Fedora GNOME/Wayland GTK4 + Libadwaita live viewer for TP-Link Tapo C210 & C460 KIT cameras"
+version = "0.3.0"
+description = "Native Linux GTK4 + Libadwaita + GStreamer desktop viewer for TP-Link Tapo wired (C210) & solar/battery (C460 KIT) cameras"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["tapo", "rtsp", "gstreamer", "gtk4", "libadwaita", "fedora", "wayland"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: X11 Applications :: GTK",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
@@ -23,6 +23,11 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Multimedia :: Video :: Display",
 ]
+
+[project.urls]
+Homepage = "https://github.com/onertipaday/tapo-viewer"
+Repository = "https://github.com/onertipaday/tapo-viewer"
+Issues = "https://github.com/onertipaday/tapo-viewer/issues"
 # Core GUI/media/keyring bindings (GTK4, Libadwaita, GStreamer, libsecret) come from
 # Fedora system packages exposed via:
 #   /usr/bin/python3 -m venv --system-site-packages ~/.local/share/tapo-viewer/venv

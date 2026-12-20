@@ -29,6 +29,7 @@ go2rtc*.yml
 tapo-probe-report.*
 *.log
 *.png
+!docs/screenshots/*-mock.png
 *.jpg
 *.jpeg
 

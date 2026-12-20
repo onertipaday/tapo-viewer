@@ -179,9 +179,11 @@ class TestE2EStaticHygieneAndContracts(unittest.TestCase):
         forbidden_suffixes = {".log", ".png", ".jpg", ".jpeg", ".secret", ".env"}
         forbidden_names = {"config.toml", "tapo-probe-report.md", "tapo-probe-report.json"}
 
+        allowed_doc_screenshots_dir = (_REPO_ROOT / "docs" / "screenshots").resolve()
+
         for root, dirs, files in os.walk(_REPO_ROOT):
-            # Ignore Python bytecode dirs
-            dirs[:] = [d for d in dirs if d not in {"__pycache__", ".pytest_cache"}]
+            # Ignore git metadata & Python bytecode dirs
+            dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", ".pytest_cache"}]
             for d in dirs:
                 self.assertNotIn(
                     d,
@@ -195,6 +197,12 @@ class TestE2EStaticHygieneAndContracts(unittest.TestCase):
                     forbidden_names,
                     f"Forbidden runtime/report file found inside Dropbox repo: {fpath}",
                 )
+                # Explicit allowlist: synthetic *-mock.png README screenshots only
+                if (
+                    fpath.parent.resolve() == allowed_doc_screenshots_dir
+                    and fname.endswith("-mock.png")
+                ):
+                    continue
                 self.assertNotIn(
                     fpath.suffix.lower(),
                     forbidden_suffixes,

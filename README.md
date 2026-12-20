@@ -1,19 +1,29 @@
-# Tapo Viewer (Fedora GNOME / Wayland)
+# Tapo Viewer (Linux · GTK4 / Libadwaita / GStreamer)
 
-Fast, native **GTK4 + Libadwaita + GStreamer** desktop live viewer designed for an asymmetric two-camera home setup:
+Fast, native **GTK4 + Libadwaita + GStreamer** Linux desktop viewer designed for an asymmetric two-camera TP-Link Tapo setup:
 
-- **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local PTZ, presets, and privacy shutter control — **no mandatory `go2rtc` sidecar**.
-- **Tapo C460 KIT (Outdoor, battery + solar):** Strictly **on-demand Click-to-Wake** (never auto-wakes on launch, never polled in background). Shows a memory-only timestamped last frame while sleeping, an always-visible `[● LIVE countdown | +2m | End Live View]` safety bar while live, automatic teardown on timer expiry / window close / laptop suspend (`org.freedesktop.login1` `PrepareForSleep`), and an isolated ephemeral adapter (`go2rtc` / `pytapo`) with `0600` runtime config and orphan-proof `PR_SET_PDEATHSIG` process-group cleanup.
+- **Tapo C210 (Indoor, wired):** Always-ready low-latency direct GStreamer RTSP (`stream2` in 2-up dashboard, auto-upgrading to `stream1` 3MP HD in Focus view) with local & remote PTZ, presets, and physical privacy shutter — **no mandatory `go2rtc` sidecar**.
+- **Tapo C460 KIT (Outdoor, battery + solar):** Strictly **on-demand Click-to-Wake** (never auto-wakes on launch, never polled in background). Shows a memory-only timestamped last frame while sleeping, an always-visible `[● LIVE countdown | +2m | End Live View]` safety bar while live, automatic teardown on timer expiry / window close / laptop suspend (`org.freedesktop.login1` `PrepareForSleep`), real battery & solar telemetry during active wakes, **Hybrid 4K UHD (`3840×2160` H.265)** upgrade on demand, and isolated ephemeral `go2rtc` handling with `0600` runtime config and `PR_SET_PDEATHSIG` orphan protection.
+- **Hybrid Home LAN + Tapo Cloud Relay:** Works automatically both inside your house (fast LAN) and away from home (encrypted Tapo Cloud Relay with 2FA/MFA support) — **zero port forwarding and zero extra home server required**.
+- **SD-Card Recordings Timeline & One-Click MP4 Export:** Browse the last 14 days of microSD recordings on both cameras (inside or outside home), filter Motion Events, play instantly, or export lossless MP4s to `~/Videos/Tapo/`.
 
-> **User Manual (EN / IT):** See [`docs/Tapo_Viewer_Manual_EN_IT.pdf`](./docs/Tapo_Viewer_Manual_EN_IT.pdf) (compiled from [`docs/manual_en_it.typ`](./docs/manual_en_it.typ)).
+> **User Manual (Bilingual EN / IT):** [`docs/Tapo_Viewer_Manual_EN_IT.pdf`](./docs/Tapo_Viewer_Manual_EN_IT.pdf) (reproducible Typst source: [`docs/manual_en_it.typ`](./docs/manual_en_it.typ))
 >
-> **Dropbox hygiene:** Never create virtual environments, logs, snapshots, runtime configs, or credentials inside a Dropbox-synced checkout. All runtime artifacts live under XDG directories outside Dropbox (`~/.config/tapo-viewer`, `$XDG_RUNTIME_DIR/tapo-viewer`, `~/.local/share/tapo-viewer`, `~/Pictures/Tapo`), and all passwords are stored exclusively in **GNOME Keyring** (`libsecret`).
+> **Scope & Disclaimer:** Tapo Viewer is an independent, unofficial open-source project and is not affiliated with or endorsed by TP-Link / Tapo. It is tested live on **Tapo C210 (HW 1.0, FW 1.5.2)** and **Tapo C460 KIT (HW 1.0, FW 1.2.2)** and should work with many other Tapo C2xx wired and C4xx battery cameras that use standard Tapo RTSP/ONVIF and Tapo Cloud endpoints. Version `0.3.0` is purpose-built around a focused **2-camera asymmetric layout** (1 wired + 1 battery) rather than a generic N-camera NVR — PRs to generalize multi-camera grids are welcome.
+
+---
+
+## Screenshots (Mock Mode)
+
+| 2-Up Dashboard (C210 Live + C460 Battery Sleeping) | Focus View (C460 Awake + Always-Visible Safety Bar) |
+|---|---|
+| ![Dashboard Mock Mode](./docs/screenshots/dashboard-mock.png) | ![Focus View C460 Mock Mode](./docs/screenshots/focus-c460-mock.png) |
 
 ---
 
 ## Quick Start (Mock Mode — No Cameras Required)
 
-Launch directly with Fedora's system Python (no venv needed to try mock mode):
+Try the full UI immediately with your system Python (no cameras or venv needed):
 
 ```bash
 PYTHONPATH=src /usr/bin/python3 -m tapo_viewer.ui.app --mock
@@ -27,44 +37,65 @@ Useful launch flags:
 
 ---
 
-## Fedora 45 Setup (Outside Dropbox)
+## Linux Installation
 
-1. **Verify Fedora system packages** (GTK4, Libadwaita, GStreamer + VA-API, libsecret):
-   ```bash
-   sudo dnf install -y \
-     python3-gobject gtk4 libadwaita libsecret \
-     gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-     gstreamer1-plugin-libav gstreamer1-plugin-gtk4 gstreamer1-vaapi
-   ```
+### 1. System Packages (GTK4, Libadwaita, GStreamer, libsecret, ffmpeg)
 
-2. **Create a system-site-packages venv OUTSIDE Dropbox** and install in editable mode:
-   ```bash
-   /usr/bin/python3 -m venv --system-site-packages ~/.local/share/tapo-viewer/venv
-   ~/.local/share/tapo-viewer/venv/bin/pip install --no-build-isolation -e .
-   ```
-   Optional extras (when you want real `pytapo` control / C460 probing or `pytest`):
-   ```bash
-   ~/.local/share/tapo-viewer/venv/bin/pip install --no-build-isolation -e ".[tapo,dev]"
-   ```
+**Fedora (primary target — tested on Fedora 45 GNOME / Wayland):**
+```bash
+sudo dnf install -y \
+  python3-gobject gtk4 libadwaita libsecret ffmpeg \
+  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+  gstreamer1-plugin-libav gstreamer1-plugin-gtk4 gstreamer1-vaapi
+```
 
-3. **Install GNOME desktop launcher & icon** (`~/.local/share/applications/` and `~/.local/share/icons/hicolor/scalable/apps/`):
-   ```bash
-   ./scripts/install-desktop.sh
-   ```
+**Debian / Ubuntu:**
+```bash
+sudo apt install -y \
+  python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 ffmpeg \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+  gstreamer1.0-libav gstreamer1.0-gtk4 gstreamer1.0-vaapi
+```
+
+**Arch Linux:**
+```bash
+sudo pacman -S --needed \
+  python-gobject gtk4 libadwaita libsecret ffmpeg \
+  gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav gst-plugin-gtk gst-vaapi
+```
+
+> **Optional (`go2rtc`):** Only needed if you want local LAN `720p` sub-stream wakes for Tapo C460 (`~/.local/bin/go2rtc` or on `$PATH`). Tapo C210 LAN RTSP, Tapo Cloud Relay (including C460 4K UHD), and SD-card MP4 downloads work without `go2rtc`.
+
+### 2. Python Virtual Environment (Outside Synced Folders)
+
+Create a `--system-site-packages` venv (so PyGObject/GTK4/GStreamer system bindings remain visible) and install in editable mode:
+
+```bash
+/usr/bin/python3 -m venv --system-site-packages ~/.local/share/tapo-viewer/venv
+~/.local/share/tapo-viewer/venv/bin/pip install --no-build-isolation -e ".[tapo,dev]"
+```
+
+> **Dropbox / cloud-sync hygiene:** Never create virtual environments, logs, snapshots, runtime configs, or credentials inside a synced checkout. All runtime data lives under standard XDG directories (`~/.config/tapo-viewer`, `$XDG_RUNTIME_DIR/tapo-viewer`, `~/.local/share/tapo-viewer`, `~/Pictures/Tapo`, `~/Videos/Tapo`), and all passwords/tokens live exclusively in **GNOME Keyring** (`libsecret`).
+
+### 3. Desktop Launcher & Icon
+
+Install the GNOME `.desktop` entry and SVG icon into `~/.local/share/`:
+
+```bash
+./scripts/install-desktop.sh
+```
 
 ---
 
-## Phase 0 Home-LAN Hardware Probe
+## Hardware Probe CLI (Optional LAN Diagnostics)
 
-Before enabling live C460 streaming on your home LAN, run the Phase 0 probe CLI to verify:
-1. **C210** RTSP `stream1` / `stream2` playback, GStreamer VA-API decoder/caps negotiation, and PTZ/privacy control.
-2. **C460** 4-capability matrix: cold wake from deep sleep, auth/negotiation, decoded frames on `subtype=0` vs `subtype=1` (catching the `X-If-Encrypt: 1` zero-byte condition), clean session release & return to sleep, SIGKILL recovery, and WAN-blocked LAN-only behavior.
+Verify GStreamer hardware decoders (`nvh264dec` / `nvh265dec` / `vaapi`), C210 RTSP + PTZ/privacy, and C460 cold-wake / teardown / `SIGKILL` recovery on your home LAN:
 
 ```bash
 PYTHONPATH=src:. /usr/bin/python3 tools/tapo_probe.py --help
 ```
 
-The probe reads secrets interactively or from GNOME Keyring, redacts all credentials from output, and writes its Markdown report to `/tmp/tapo-probe-report.md` (never inside Dropbox).
+The probe reads secrets interactively or from GNOME Keyring, redacts all credentials from output, and writes its Markdown report to `/tmp/tapo-probe-report.md`.
 
 ---
 
@@ -73,10 +104,11 @@ The probe reads secrets interactively or from GNOME Keyring, redacts all credent
 | Purpose | Location | Permissions / Guard |
 |---|---|---|
 | Non-secret app config | `$XDG_CONFIG_HOME/tapo-viewer/config.toml` (`~/.config/tapo-viewer/config.toml`) | `0600`, zero passwords |
-| Passwords (C210 Camera Account & C460 Tapo Cloud) | GNOME Keyring (`gi.repository.Secret` 1) | Separate per-`camera_id` entries |
-| Ephemeral runtime files (`go2rtc` config) | `$XDG_RUNTIME_DIR/tapo-viewer/` (fallback `/tmp/tapo-viewer-$UID`) | Dir `0700`, files `0600`, deleted on exit |
+| Passwords & Cloud session tokens | GNOME Keyring (`gi.repository.Secret` 1) | Encrypted OS keyring, separate per-camera keys |
+| Ephemeral runtime files (`go2rtc` config, temp Play MP4) | `$XDG_RUNTIME_DIR/tapo-viewer/` (fallback `/tmp/tapo-viewer-$UID`) | Dir `0700`, files `0600`, deleted on exit |
 | User snapshots (`S` key) | `~/Pictures/Tapo/` | Saved only on explicit user action |
-| C460 last-seen preview frame | RAM only | Cleared immediately on privacy mode |
+| Exported SD clips (*Save MP4*) | `~/Videos/Tapo/` | Saved only on explicit user action |
+| C460 last-seen preview frame | RAM only | Cleared immediately on exit / privacy mode |
 
 ---
 
@@ -89,7 +121,7 @@ The probe reads secrets interactively or from GNOME Keyring, redacts all credent
 - `H`: Open SD-Card Recordings timeline & MP4 downloader (`~/Videos/Tapo`)
 - `M`: Mute / unmute audio (muted by default)
 - `F`: Toggle fullscreen
-- `Ctrl+G`: Toggle compact Glance mode
+- `Ctrl+G`: Toggle compact Glance mode (`680×420`)
 - `Ctrl+,`: Open Preferences
 
 ---
@@ -104,26 +136,28 @@ PYTHONPATH=src:. /usr/bin/python3 -m unittest discover -s tests -v
 
 ---
 
-## Project Status (2026-12-20)
+## Project Status (v0.3.0)
 
-- **Phase 0 (Home-LAN Hardware Verification) — Complete:**
-  - **Tapo C210 (HW 1.0, FW 1.5.2):** Direct GStreamer RTSP (`stream2` sub & `stream1` 3MP HD, ~342 ms TTFF, hardware `nvh264dec`), PTZ presets, and physical privacy shutter verified on home LAN.
-  - **Tapo C460 KIT (HW 1.0, FW 1.2.2):** On-demand wake (~4.8s cold wake to first frame via ephemeral `go2rtc` v1.11.0 + `nvh264dec`), `subtype=1` verified (confirmed `subtype=0` stalls on FW 1.2.2), clean ~5 ms teardown, `0600` runtime config unlink, and `PR_SET_PDEATHSIG` `SIGKILL` orphan cleanup verified.
-- **Phase 1 (Native Fedora GNOME Desktop App v0.1.0) — Complete:**
-  - Out-of-Dropbox venv (`~/.local/share/tapo-viewer/venv`), GNOME Keyring (`io.github.onertipaday.TapoViewer.Credential`), `~/.config/tapo-viewer/config.toml`, and GNOME desktop launcher installed and live-tested.
-- **Phase 2 (Remote Access Outside Home — Hybrid Home LAN + Tapo Cloud Relay) — Complete:**
-  - Added pure-stdlib Tapo Cloud CIPC Relay client + loopback-only MPEG-TS bridge (`127.0.0.1` → GStreamer `tcpclientsrc ! decodebin3`, zero FFmpeg/WebKit bloat, protocol adapted from MIT-licensed `filirnd/topo`), storing cloud session tokens exclusively in GNOME Keyring (with MFA dialog support).
-  - Verified live over Tapo Cloud Relay on **both** cameras with zero extra home hardware: **C210** (`VGA` & `HD` via `nvh264dec`, plus remote privacy shutter, PTZ, and presets) and **C460 KIT** (`VGA` via `nvh264dec` & **4K UHD `3840x2160` `HD` via `nvh265dec`** with identical battery-safe countdown & teardown guardrails).
-  - Added `Auto` / `Home LAN` / `Cloud Relay` hybrid routing with live Inside/Outside Wi-Fi & `Gio.NetworkMonitor` switching, clickable header transport switcher, `--mode` CLI flag, and Remote Access controls in Preferences.
+- **Phase 0 (Home-LAN Hardware Verification) — Complete:** C210 direct RTSP (`stream2` / `stream1` 3MP HD, hardware `nvh264dec`), PTZ presets, privacy shutter; C460 KIT on-demand `go2rtc` wake (~4.8s), clean ~5 ms teardown, `0600` unlink, and `PR_SET_PDEATHSIG` `SIGKILL` recovery.
+- **Phase 1 (Native GNOME Desktop App v0.1.0) — Complete:** Out-of-Dropbox venv, GNOME Keyring (`io.github.onertipaday.TapoViewer.Credential`), `0600` TOML config, and desktop launcher.
+- **Phase 2 (Remote Access — Hybrid Home LAN + Tapo Cloud Relay) — Complete:** Pure-stdlib Tapo Cloud CIPC relay client + loopback MPEG-TS bridge (`127.0.0.1`), 2FA/MFA dialog, live Inside/Outside Wi-Fi & `Gio.NetworkMonitor` auto-switching, clickable header mode pill, and `--mode` CLI flag.
 - **Phase 3 (C460 Hybrid 4K UHD + Real Battery Telemetry & SD-Card Recordings) — Complete:**
-  - `C460HybridAdapter`: keeps fast local LAN `go2rtc` (`720p Sub`) at home, automatically wakes deep-sleeping C460 via Tapo Cloud Relay when unreachable on LAN, upgrades to **4K UHD (`3840×2160` H.265 `nvh265dec`)** on demand even while at home, and reads real **battery % & solar charging** strictly during active wakes.
-  - Native Libadwaita **SD-Card Recordings Timeline & MP4 Downloader** (`H` shortcut, Focus View button, or camera card button): browse last 14 days of SD recordings on both C210 & C460 (inside or outside home), filter Motion Events, play clips, or save lossless MP4s to `~/Videos/Tapo/`.
-  - Full test suite passing (`85/85`).
+  - `C460HybridAdapter`: fast local LAN `go2rtc` (`720p Sub`) at home, automatic Cloud Relay wake fallback from deep sleep, on-demand **4K UHD (`3840×2160` H.265 `nvh265dec`)** upgrade even at home, and real **battery % & solar charging** strictly during active wakes.
+  - Native Libadwaita **SD-Card Recordings Timeline & MP4 Downloader** (`H` shortcut): 14-day calendar, Motion-Only filter, ephemeral Play, and lossless `ffmpeg` MP4 export to `~/Videos/Tapo/`.
+  - Bilingual (**EN / IT**) 8-page PDF User Manual & full test suite passing (**85/85**).
 
 ---
 
-## v2 Roadmap
+## Roadmap
 
-- **Optional Tailscale VPN subnet router:** Add an always-on home node for private LAN-only remote access independent of Tapo Cloud endpoints.
-- **Flatpak packaging:** Explore sandboxed Flatpak distribution matching GNOME portals & Secret portal.
-- **Home/Away Auto-Privacy Shutter & Local GPU Smart Alerts:** Optional automatic C210 shutter control on home/away or screen-lock, plus local ONNX person/package alerts on NVIDIA GPU.
+- **Multi-camera generalization:** Optional N-camera configuration beyond the 2-camera wired + battery layout.
+- **Flatpak packaging:** Sandboxed Flatpak distribution using GNOME portals & Secret portal.
+- **Optional Tailscale subnet router guide & local AI alerts:** Private LAN-only remote access alternative and optional GPU-accelerated local person/package alerts.
+
+---
+
+## License & Attribution
+
+Released under the **MIT License** — see [`LICENSE`](./LICENSE).
+
+The pure-Python Tapo Cloud CIPC relay protocol client in `src/tapo_viewer/adapters/tapo_cloud.py` is adapted from the MIT-licensed [`filirnd/topo`](https://github.com/filirnd/topo) project.
